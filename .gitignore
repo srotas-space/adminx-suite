@@ -1,0 +1,25 @@
+# Rust build artifacts
+/target
+**/target
+
+# Backup files from rustfmt / rustc
+**/*.rs.bk
+*.orig
+
+# Cargo — Cargo.lock IS committed (this workspace ships a binary: adminx-demo)
+
+# Environment / secrets (never commit these)
+.env
+.env.*
+!.env.example
+
+# Editor / IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+
+# OS cruft
+.DS_Store
+Thumbs.db
