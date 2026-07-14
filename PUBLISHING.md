@@ -1,6 +1,6 @@
 # Publishing adminx to crates.io
 
-> Release checklist for the `adminx` v2.0.0 family. Publishing is **irreversible**
+> Release checklist for the `adminx` v2.0.1 family. Publishing is **irreversible**
 > — read [Notes](#notes) before running `cargo publish`.
 
 The `adminx` facade depends on the other crates, so they must be published **in
@@ -43,7 +43,7 @@ references) before publishing.
 | Crate | Version | Note |
 |---|---|---|
 | `adminx-core`, `-seaorm`, `-mongo`, `-actix`, `-axum` | `0.1.0` | first release |
-| `adminx` (facade) | `2.0.0` | **major bump** over the old monolithic v1.0.0 — not API-compatible |
+| `adminx` (facade) | `2.0.1` | **major bump** over the old monolithic v1.0.0 — not API-compatible |
 
 The facade's dependency entries already carry both a `path` (for local builds)
 and a `version` (used on crates.io), e.g.
@@ -114,9 +114,9 @@ Then check the docs built on <https://docs.rs/adminx> (docs.rs uses the
 - **Irreversible.** A published `name@version` can never be overwritten or truly
   deleted (only *yanked*, which hides it from new resolutions). Double-check
   versions before each `cargo publish`.
-- **Yanking.** To retract a bad release: `cargo yank --version 2.0.0 adminx`
+- **Yanking.** To retract a bad release: `cargo yank --version 2.0.1 adminx`
   (and `--undo` to reverse). Yank does not free the version number.
-- **The old `adminx` v1.0.0** remains on crates.io after you publish 2.0.0 —
+- **The old `adminx` v1.0.0** remains on crates.io after you publish 2.0.1 —
   publishing a new version never removes old ones. Users on `1` stay on the
   monolithic crate until they opt into `2`.
 - **LICENSE files (optional).** Every crate declares `license = "MIT"`, which is

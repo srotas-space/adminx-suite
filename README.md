@@ -32,20 +32,24 @@ your resource code never moves.
   - [Axum + MongoDB](#axum--mongodb)
   - [Actix + MongoDB](#actix--mongodb)
 - [Usage examples](#usage-examples)
+- [Full example (single file)](#full-example-single-file)
 - [Reference](#reference)
   - [The `Resource` trait](#the-resource-trait)
   - [Customizing the form](#customizing-the-form)
   - [Filters](#filters)
   - [Custom actions](#custom-actions)
   - [Authentication & RBAC](#authentication--rbac)
+  - [Protecting the panel with HTTP Basic Auth](#protecting-the-panel-with-http-basic-auth)
   - [Multi-factor auth (MFA)](#multi-factor-auth-mfa)
   - [The `adminx` CLI](#the-adminx-cli)
   - [Admin-users table](#admin-users-table)
+  - [Managing admin users](#managing-admin-users)
   - [CSV / JSON export](#csv--json-export)
   - [REST API surface](#rest-api-surface)
   - [HTML admin UI](#html-admin-ui)
   - [Environment variables](#environment-variables)
   - [Deployment](#deployment)
+  - [Troubleshooting](#troubleshooting)
   - [Status](#status)
 
 ---
@@ -471,6 +475,100 @@ POST /adminx/orders/{id}/action/refund
 
 ---
 
+## Full example (single file)
+
+A complete, copy-paste project — **Axum + SQLite**, with a filtered resource,
+seeded rows, and auth. No database server needed: `cargo run`, then open
+http://localhost:8080/adminx and sign in with `admin@example.com` / `changeme`.
+
+`Cargo.toml`:
+
+```toml
+[package]
+name = "adminx-quickstart"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+adminx      = { version = "2", features = ["axum", "seaorm"] }
+tokio       = { version = "1", features = ["full"] }
+axum        = "0.8"
+async-trait = "0.1"
+serde_json  = "1"
+```
+
+`src/main.rs`:
+
+```rust
+use adminx::prelude::*;
+use async_trait::async_trait;
+
+#[derive(Clone)]
+struct Products;
+
+#[async_trait]
+impl Resource for Products {
+    fn resource_name(&self) -> &'static str { "Products" }
+    fn base_path(&self)     -> &'static str { "products" }
+    fn table_name(&self)    -> &'static str { "products" }
+    fn clone_box(&self) -> Box<dyn Resource> { Box::new(self.clone()) }
+    fn menu_group(&self)    -> Option<&'static str> { Some("Shop") }
+    fn permit_keys(&self) -> Vec<&'static str> { vec!["name", "sku", "active"] }
+
+    fn filterable_fields(&self) -> Vec<FilterField> {
+        vec![
+            FilterField::text("name", "Name"),
+            FilterField::boolean("active", "Active"),
+            FilterField::date_range("created_at", "Created"),
+        ]
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // 1. Storage + tables (SQLite: no server needed).
+    let store = adminx::seaorm::connect("sqlite://quickstart.db?mode=rwc").await?;
+    store.execute_sql("CREATE TABLE IF NOT EXISTS products (\
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, sku TEXT UNIQUE, \
+        active BOOLEAN NOT NULL DEFAULT 1, \
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)").await?;
+    store.execute_sql("CREATE TABLE IF NOT EXISTS adminx_users (\
+        id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, \
+        encrypted_password TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'admin', \
+        mfa_enabled BOOLEAN NOT NULL DEFAULT 0, mfa_secret TEXT, mfa_backup_codes TEXT)").await?;
+    set_storage(Box::new(store));
+
+    // 2. Seed a couple of rows (idempotent via the UNIQUE sku).
+    adminx::seed(&[
+        "INSERT INTO products (name, sku) VALUES ('Rust Book','SKU-RB') ON CONFLICT DO NOTHING",
+        "INSERT INTO products (name, sku) VALUES ('Desk Lamp','SKU-LAMP') ON CONFLICT DO NOTHING",
+    ]).await?;
+
+    // 3. Auth + seed an admin.
+    configure_auth(AuthConfig {
+        jwt_secret: "dev-secret-change-me".into(),
+        token_ttl_secs: 86_400,
+        admin_table: "adminx_users".into(),
+        secure_cookie: false,           // local http
+    });
+    let _ = create_admin("admin@example.com", "changeme", "admin").await;
+
+    // 4. Register resources + serve.
+    register_resource(Box::new(Products));
+    let app = axum::Router::new().nest("/adminx", adminx::axum::router());
+    println!("adminx → http://localhost:8080/adminx  (admin@example.com / changeme)");
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:8080").await?;
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+```
+
+Swap two lines to move to production: change the connect URL to
+`postgres://…` (and the `CREATE TABLE` to Postgres DDL, e.g. `SERIAL PRIMARY KEY`),
+or to Mongo with `adminx::mongo::init(uri, db)` and `primary_key() -> "_id"`.
+
+---
+
 ## Reference
 
 ### The `Resource` trait
@@ -556,24 +654,95 @@ own async handler (`CustomAction` / `ActionFuture` are in the prelude); see
 
 ### Authentication & RBAC
 
-Auth is a **signed JWT (HS256) in an HttpOnly cookie** — no server session, so it
-behaves identically on both frameworks. Enforcement lives in the core:
+adminx has built-in login: a **signed JWT (HS256) in an HttpOnly cookie** — no
+server-side session, so it behaves identically on Actix and Axum. Set it up in
+four steps.
 
-- Unauthenticated **API** → `401`; unauthenticated **UI** → `303` to `/adminx/login`.
-- A resource is reachable only by principals holding one of its `allowed_roles()`.
-- **Until `configure_auth(..)` is called, auth is disabled** (everything public).
+**1. Create the admin table** (see [Admin-users table](#admin-users-table)), or
+let `adminx create-admin` create it for you on SeaORM.
+
+**2. Configure auth** once at startup:
 
 ```rust
 configure_auth(AuthConfig {
     jwt_secret: std::env::var("JWT_SECRET").unwrap(),  // openssl rand -hex 32
-    token_ttl_secs: 86_400,
-    admin_table: "adminx_users".into(),
-    secure_cookie: true,   // false only behind plain HTTP
+    token_ttl_secs: 86_400,               // cookie/JWT lifetime (24h)
+    admin_table: "adminx_users".into(),   // table (SQL) or collection (Mongo)
+    secure_cookie: true,                  // HTTPS only — false for local http
 });
-create_admin("admin@example.com", "changeme", "admin").await?;   // seed once
 ```
 
-Routes added: `GET/POST /adminx/login`, `GET /adminx/logout`.
+| Field | Meaning |
+|---|---|
+| `jwt_secret` | HS256 signing key — keep it secret; rotating it invalidates all sessions |
+| `token_ttl_secs` | how long a login stays valid, in seconds |
+| `admin_table` | where admin users live |
+| `secure_cookie` | `true` in production (HTTPS); `false` for local `http://` |
+
+**3. Seed an admin** (once) — in code or via the [CLI](#the-adminx-cli):
+
+```rust
+create_admin("admin@example.com", "changeme", "admin").await?;   // bcrypt-hashed
+```
+
+**4. Log in.** adminx adds `GET/POST /adminx/login` and `GET /adminx/logout`, and
+enforces access automatically:
+
+- Unauthenticated **UI** page → `303` redirect to `/adminx/login`.
+- Unauthenticated **API** request → `401`.
+- A resource is reachable only by principals holding one of its `allowed_roles()`.
+
+**Roles (RBAC).** Each resource declares who may open it; the role comes from the
+admin user's `role` column and travels in the JWT:
+
+```rust
+fn allowed_roles(&self) -> Vec<String> { vec!["admin".into(), "editor".into()] }
+```
+
+> **Auth is opt-in.** Until `configure_auth(..)` is called, every page is public —
+> handy while prototyping. Call it (and seed an admin) to lock things down.
+
+### Protecting the panel with HTTP Basic Auth
+
+The JWT login above is the main gate. If you *also* want a coarse **HTTP Basic**
+prompt in front of the whole panel — e.g. to hide a staging deployment behind a
+browser username/password — wrap the mounted routes with framework middleware and
+read the credentials from an env var so it's easy to toggle.
+
+**Axum** (add `base64 = "0.22"`):
+
+```rust
+use axum::{extract::Request, http::{header, StatusCode},
+           middleware::{self, Next}, response::{IntoResponse, Response}};
+use base64::{engine::general_purpose::STANDARD, Engine};
+
+async fn basic_gate(req: Request, next: Next) -> Response {
+    let want = std::env::var("PANEL_BASIC_AUTH").ok();   // "user:pass"; unset = off
+    let ok = match &want {
+        None => true,
+        Some(creds) => req.headers().get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|h| h.strip_prefix("Basic "))
+            .and_then(|b| STANDARD.decode(b).ok())
+            .and_then(|d| String::from_utf8(d).ok())
+            .is_some_and(|got| &got == creds),
+    };
+    if ok {
+        next.run(req).await
+    } else {
+        (StatusCode::UNAUTHORIZED,
+         [(header::WWW_AUTHENTICATE, r#"Basic realm="adminx""#)],
+         "Unauthorized").into_response()
+    }
+}
+
+// Gate only the panel:
+let panel = adminx::axum::router().route_layer(middleware::from_fn(basic_gate));
+let app = axum::Router::new().nest("/adminx", panel);
+```
+
+**Actix** — do the same header check in a `Transform` middleware and wrap the scope:
+`App::new().service(adminx::actix::scope().wrap(YourBasicAuth))`.
 
 ### Multi-factor auth (MFA)
 
@@ -643,6 +812,48 @@ ALTER TABLE adminx_users
 
 On Mongo the collection is schemaless — no DDL needed.
 
+### Managing admin users
+
+`create_admin` (and `adminx create-admin`) is **idempotent** — it skips an email
+that already exists. To change something afterwards, run raw statements against the
+live database with `adminx seed` (SQL, or Mongo command docs).
+
+**Reset a password** — delete the user, then recreate (passwords are bcrypt-hashed,
+so a plain SQL `UPDATE` can't set one):
+
+```sh
+# SQL
+echo "DELETE FROM adminx_users WHERE email='admin@example.com'" \
+  | DATABASE_URL=postgres://user:pass@host/db adminx seed
+DATABASE_URL=postgres://user:pass@host/db \
+  EMAIL=admin@example.com PASSWORD=newpass adminx create-admin
+
+# Mongo
+echo '{"delete":"adminx_users","deletes":[{"q":{"email":"admin@example.com"},"limit":1}]}' \
+  | MONGO_URL=mongodb://host:27017 MONGO_DB=db adminx seed
+MONGO_URL=mongodb://host:27017 MONGO_DB=db \
+  EMAIL=admin@example.com PASSWORD=newpass adminx create-admin
+```
+
+**Change a role** (plain column, no hashing):
+
+```sh
+echo "UPDATE adminx_users SET role='editor' WHERE email='admin@example.com'" \
+  | DATABASE_URL=... adminx seed
+```
+
+**Locked out by MFA?** Clear the user's MFA to force the setup prompt again:
+
+```sh
+# SQL
+echo "UPDATE adminx_users SET mfa_enabled=false, mfa_secret=NULL, mfa_backup_codes=NULL \
+  WHERE email='admin@example.com'" | DATABASE_URL=... adminx seed
+
+# Mongo
+echo '{"update":"adminx_users","updates":[{"q":{"email":"admin@example.com"},"u":{"$set":{"mfa_enabled":false,"mfa_secret":null,"mfa_backup_codes":null}}}]}' \
+  | MONGO_URL=... MONGO_DB=... adminx seed
+```
+
 ### CSV / JSON export
 
 Every list exports without extra code (and honours active [filters](#filters)):
@@ -694,9 +905,111 @@ Conventions used by the demos and the CLI; your app decides what to read.
 
 ### Deployment
 
-Build `--release` and run the single binary behind a TLS-terminating proxy with a
-strong `JWT_SECRET` and `secure_cookie: true`. `adminx-demo` ships a complete
-**AWS EC2** guide (systemd + nginx TLS) in [`adminx-demo/README.md`](adminx-demo/README.md).
+adminx compiles into your app's single binary. Ship that binary, run it under
+**systemd**, and put **nginx** in front for TLS. Set `secure_cookie: true` and a
+strong `JWT_SECRET` in production.
+
+**1. Build the release binary** (locally or on the server):
+
+```sh
+cargo build --release        # → target/release/myapp
+```
+
+**2. Place the binary + environment** on the server:
+
+```sh
+sudo mkdir -p /opt/myapp
+sudo cp target/release/myapp /opt/myapp/
+sudo tee /opt/myapp/app.env >/dev/null <<'ENV'
+JWT_SECRET=REPLACE_WITH_openssl_rand_-hex_32
+DATABASE_URL=postgres://user:pass@127.0.0.1:5432/mydb
+PORT=8080
+ADMINX_SECURE_COOKIE=1
+ENV
+sudo chmod 600 /opt/myapp/app.env
+```
+
+> Your `main` reads these — e.g. set `AuthConfig { secure_cookie: true, .. }`
+> in production so the session cookie is HTTPS-only.
+
+**3. systemd unit** — `/etc/systemd/system/myapp.service`:
+
+```ini
+[Unit]
+Description=My adminx app
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/opt/myapp
+EnvironmentFile=/opt/myapp/app.env
+ExecStart=/opt/myapp/myapp
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now myapp
+sudo systemctl status myapp        # check it's listening on 127.0.0.1:8080
+```
+
+**4. nginx reverse proxy + TLS** — `/etc/nginx/sites-available/myapp`:
+
+```nginx
+server {
+    listen 80;
+    server_name admin.example.com;
+    return 301 https://$host$request_uri;      # force HTTPS
+}
+
+server {
+    listen 443 ssl;
+    server_name admin.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/admin.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/admin.example.com/privkey.pem;
+
+    location / {
+        proxy_pass         http://127.0.0.1:8080;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;   # tells the app it's on TLS
+    }
+}
+```
+
+```sh
+sudo ln -s /etc/nginx/sites-available/myapp /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d admin.example.com     # obtain/renew the TLS cert
+```
+
+Your panel is now at `https://admin.example.com/adminx`. Update after a new build
+with `cargo build --release`, copy the binary, and `sudo systemctl restart myapp`.
+
+**Hardening tips:** keep the app bound to `127.0.0.1` (only nginx faces the
+internet), add an [HTTP Basic gate](#protecting-the-panel-with-http-basic-auth) or
+an nginx `allow`/`deny` IP allow-list for staging, and rotate `JWT_SECRET` to
+invalidate all sessions. `adminx-demo` has a fuller **AWS EC2** walkthrough in
+[`adminx-demo/README.md`](https://github.com/srotas-space/adminx/blob/main/adminx-demo/README.md).
+
+### Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| **"Invalid email or password"** with the right password | The admin was created in a *different* database than the app reads. Match `DATABASE_URL` / `MONGO_DB` to the running app. |
+| Login **loops** or lands on `/adminx/mfa/verify` and you're stuck | MFA is on and the authenticator is lost — clear it via SQL/Mongo (see [Managing admin users](#managing-admin-users)). |
+| Every page is **public**, never asks to log in | `configure_auth(..)` wasn't called — auth is opt-in. |
+| Login "succeeds" but bounces back to `/login` | `secure_cookie: true` while on plain `http://` — the browser drops the cookie. Use `secure_cookie: false` for local http. |
+| Mongo: View/Edit links or updates target the wrong record | Add `fn primary_key(&self) -> &'static str { "_id" }` to the resource. |
+| SeaORM: **"relation … does not exist"** | The table wasn't created — run your `CREATE TABLE`/seed. adminx doesn't migrate your app tables. |
+| Publish: **"no matching package named `adminx-core`"** | Publish dependencies first: `adminx-core` → adapters → `adminx`. Each must be on crates.io before the next resolves. |
 
 ### Status
 
@@ -711,6 +1024,60 @@ backup-code regeneration from an account page.
 
 ---
 
-## License
+## 🌟 Community
 
-MIT
+[![GitHub Discussions](https://img.shields.io/github/discussions/srotas-space/adminx)](https://github.com/srotas-space/adminx/discussions)
+
+Join our growing community of Rust developers building admin panels with AdminX!
+
+- 📖 [Documentation](https://docs.rs/adminx)
+- 💬 [Discussions](https://github.com/srotas-space/adminx/discussions)
+- 🐛 [Issues](https://github.com/srotas-space/adminx/issues)
+- 📧 Email: info@srotas.space
+- 📧 Email: snmmaurya@gmail.com
+- 📧 Email: deepxmaurya@gmail.com
+
+## 📄 License
+
+This project is licensed under the MIT License — see the [LICENSE](https://github.com/srotas-space/adminx/blob/main/LICENSE) file for details.
+
+## 🙏 Acknowledgments
+
+- Web frameworks: [Actix Web](https://actix.rs/) and [Axum](https://github.com/tokio-rs/axum)
+- Storage: [SeaORM](https://www.sea-ql.org/SeaORM/) (PostgreSQL / MySQL / SQLite) and [MongoDB](https://www.mongodb.com/)
+- UI: [TailwindCSS](https://tailwindcss.com/) styling with [Tera](https://keats.github.io/tera/) templates
+- Auth: JWT via [jsonwebtoken](https://crates.io/crates/jsonwebtoken), TOTP via [totp-rs](https://crates.io/crates/totp-rs)
+
+
+## 🗺️ Roadmap
+
+We are actively building AdminX step by step.  
+The roadmap includes phases like core CRUD foundation, extended resource features, authentication & RBAC, export/import, custom pages, UI themes, and optional extensions.
+
+👉 See the full roadmap here: [ROADMAP.md](https://github.com/srotas-space/adminx/blob/main/ROADMAP.md)
+
+[![Project Status](https://img.shields.io/badge/status-actively--developed-brightgreen.svg)](https://github.com/srotas-space/adminx)
+[![Contributions Welcome](https://img.shields.io/badge/contributions-welcome-blue.svg)](https://github.com/srotas-space/adminx/issues)
+
+📦 [Sample starter template](https://github.com/srotas-space/adminx-examples)
+---
+
+
+Made with ❤️ by [Srotas Space](https://open-source.srotas.space)
+
+---
+
+
+## 👥 Contributors
+
+- **[Snm Maurya](https://github.com/xsmmaurya)** - Creator & Lead Developer
+  <img src="https://srotas-suite-space.s3.ap-south-1.amazonaws.com/snm.jpeg" alt="Snm Maurya" width="80" height="80" style="border-radius: 50%;">
+  [LinkedIn](https://www.linkedin.com/in/xsmmaurya/)
+
+- **[Deepak Maurya](https://github.com/deepxmaurya)** - Core Developer & Contributor
+  <img src="https://srotas-suite-space.s3.ap-south-1.amazonaws.com/deepx.jpeg" alt="Deepak Maurya" width="80" height="80" style="border-radius: 50%;"> 
+  [LinkedIn](https://www.linkedin.com/in/deepxmaurya/)
+
+[![GitHub stars](https://img.shields.io/github/stars/srotas-space/adminx?style=social)](https://github.com/srotas-space/adminx)
+
+

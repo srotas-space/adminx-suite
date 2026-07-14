@@ -1,0 +1,35 @@
+# adminx roadmap
+
+adminx is built in phases. This tracks what's shipped and what's next. Dates are
+intentionally omitted — priorities shift with feedback ([open an issue](https://github.com/srotas-space/adminx/issues)
+or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in).
+
+## ✅ Shipped
+
+- **Neutral core** — one `Resource` definition, `ReqCtx`/`ApiResponse`, registry.
+- **Frameworks** — Actix Web and Axum adapters (swap with one Cargo feature).
+- **Storage** — SeaORM (PostgreSQL / MySQL / SQLite) and MongoDB backends.
+- **CRUD** — auto REST/JSON API + rendered HTML admin UI per resource.
+- **List filters** — text, select, boolean, and date-range (collapsible sidebar).
+- **Auth & RBAC** — JWT-in-cookie login, role-gated routes.
+- **MFA** — TOTP (authenticator apps) with one-time backup codes.
+- **Custom actions**, **CSV / JSON export**, pagination, sorting, soft-delete.
+- **Seeding + admin CLI** — `adminx create-admin` and `adminx seed` (SQL or Mongo).
+- **Dark-mode UI** (TailwindCSS + Tera).
+
+## 🛠️ In progress / next
+
+- **Mandatory MFA** — an opt-in switch to require MFA (today setup is a skippable prompt).
+- **Backup-code regeneration** from an in-panel account page.
+- **Import** to complement export (CSV/JSON in).
+- **Relations** — friendly foreign-key display and pickers.
+- **Custom pages** — mount arbitrary dashboard pages alongside resources.
+- **UI themes** — configurable brand colors / logo.
+
+## 💡 Exploring
+
+- Field-level permissions and audit logging.
+- Pluggable auth providers (OAuth / SSO).
+- More storage backends.
+
+Contributions are welcome — see the [issues](https://github.com/srotas-space/adminx/issues).
