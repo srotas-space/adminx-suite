@@ -14,7 +14,7 @@ instead — it re-exports this core plus your chosen framework (Actix/Axum) and
 storage (SeaORM/Mongo) adapters behind Cargo features:
 
 ```toml
-adminx = { version = "2", features = ["axum", "seaorm"] }
+adminx = { version = "3", features = ["axum", "seaorm"] }
 ```
 
 Full documentation and usage: **[docs.rs/adminx](https://docs.rs/adminx)** and the

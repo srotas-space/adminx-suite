@@ -8,7 +8,7 @@ Don't depend on this crate directly — depend on the single
 **[`adminx`](https://crates.io/crates/adminx)** facade and enable it via features:
 
 ```toml
-adminx = { version = "2", features = ["mongo", "axum"] }
+adminx = { version = "3", features = ["mongo", "axum"] }
 ```
 
 Full documentation and usage: **[docs.rs/adminx](https://docs.rs/adminx)**. MIT licensed.

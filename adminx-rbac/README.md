@@ -17,7 +17,7 @@ Don't depend on this crate directly — depend on the single
 feature:
 
 ```toml
-adminx = { version = "2", features = ["axum", "seaorm", "rbac"] }
+adminx = { version = "3", features = ["axum", "seaorm", "rbac"] }
 ```
 
 It then appears as `adminx::rbac`.

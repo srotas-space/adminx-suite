@@ -70,7 +70,7 @@ select are never compiled.
 
 ```toml
 [dependencies]
-adminx      = { version = "2", features = ["axum", "seaorm"] }
+adminx      = { version = "3", features = ["axum", "seaorm"] }
 tokio       = { version = "1", features = ["full"] }
 axum        = "0.8"          # the framework you chose
 serde_json  = "1"
@@ -124,7 +124,7 @@ CSV/JSON export, and role-gated auth — all generated.
 ### 2. Wire `main` (Axum + SQLite here)
 
 Put this **in the same `src/main.rs`** as the `PostResource` above. Cargo deps:
-`adminx = { version = "2", features = ["axum", "seaorm"] }`, plus `tokio`
+`adminx = { version = "3", features = ["axum", "seaorm"] }`, plus `tokio`
 (`features = ["full"]`), `axum = "0.8"`, `async-trait`, `serde_json`. SQLite needs
 no database server, so this runs as-is with `cargo run`.
 
@@ -498,7 +498,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-adminx      = { version = "2", features = ["axum", "seaorm"] }
+adminx      = { version = "3", features = ["axum", "seaorm"] }
 tokio       = { version = "1", features = ["full"] }
 axum        = "0.8"
 async-trait = "0.1"
@@ -803,7 +803,7 @@ posts but not delete them" — add the optional `adminx-rbac` crate. It's DB-bac
 and editable at runtime, in the spirit of ActiveAdmin's authorization adapter.
 
 ```toml
-adminx = { version = "2", features = ["axum", "seaorm", "rbac"] }
+adminx = { version = "3", features = ["axum", "seaorm", "rbac"] }
 ```
 
 Grants are `(role, action, resource)` rows in an `adminx_permissions` table.

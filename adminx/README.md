@@ -3,8 +3,8 @@
 [![crates.io](https://img.shields.io/crates/v/adminx.svg)](https://crates.io/crates/adminx)
 [![docs.rs](https://img.shields.io/docsrs/adminx)](https://docs.rs/adminx)
 [![license: MIT](https://img.shields.io/crates/l/adminx.svg)](./LICENSE)
+![Adminx](https://srotasspace.s3.ap-south-1.amazonaws.com/srotas.svg)
 
-![QRush](https://srotasspace.s3.ap-south-1.amazonaws.com/srotas.svg)
 
 
 **One `Resource` definition → a complete admin panel.** Any web framework, any database.
@@ -73,7 +73,7 @@ select are never compiled.
 
 ```toml
 [dependencies]
-adminx      = { version = "2", features = ["axum", "seaorm"] }
+adminx      = { version = "3", features = ["axum", "seaorm"] }
 tokio       = { version = "1", features = ["full"] }
 axum        = "0.8"          # the framework you chose
 serde_json  = "1"
@@ -127,7 +127,7 @@ CSV/JSON export, and role-gated auth — all generated.
 ### 2. Wire `main` (Axum + SQLite here)
 
 Put this **in the same `src/main.rs`** as the `PostResource` above. Cargo deps:
-`adminx = { version = "2", features = ["axum", "seaorm"] }`, plus `tokio`
+`adminx = { version = "3", features = ["axum", "seaorm"] }`, plus `tokio`
 (`features = ["full"]`), `axum = "0.8"`, `async-trait`, `serde_json`. SQLite needs
 no database server, so this runs as-is with `cargo run`.
 
@@ -501,7 +501,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-adminx      = { version = "2", features = ["axum", "seaorm"] }
+adminx      = { version = "3", features = ["axum", "seaorm"] }
 tokio       = { version = "1", features = ["full"] }
 axum        = "0.8"
 async-trait = "0.1"
@@ -806,7 +806,7 @@ posts but not delete them" — add the optional `adminx-rbac` crate. It's DB-bac
 and editable at runtime, in the spirit of ActiveAdmin's authorization adapter.
 
 ```toml
-adminx = { version = "2", features = ["axum", "seaorm", "rbac"] }
+adminx = { version = "3", features = ["axum", "seaorm", "rbac"] }
 ```
 
 Grants are `(role, action, resource)` rows in an `adminx_permissions` table.
@@ -1229,13 +1229,15 @@ Made with ❤️ by [Srotas Space](https://open-source.srotas.space)
 
 ## 👥 Contributors
 
-- **[Snm Maurya](https://github.com/xsmmaurya)** - Creator & Lead Developer
-  <img src="https://srotas-suite-space.s3.ap-south-1.amazonaws.com/snm.jpeg" alt="Snm Maurya" width="80" height="80" style="border-radius: 50%;">
-  [LinkedIn](https://www.linkedin.com/in/xsmmaurya/)
+- **[Snm Maurya](https://github.com/srotas-space)** - Creator & Lead Developer
+  <img src="https://srotasspace.s3.ap-south-1.amazonaws.com/snm.png" alt="Snm Maurya" width="80" height="80" style="border-radius: 50%;">
+  [LinkedIn](https://www.linkedin.com/in/snmmaurya/)
 
 - **[Deepak Maurya](https://github.com/deepxmaurya)** - Core Developer & Contributor
-  <img src="https://srotas-suite-space.s3.ap-south-1.amazonaws.com/deepx.jpeg" alt="Deepak Maurya" width="80" height="80" style="border-radius: 50%;"> 
+  <img src="https://srotasspace.s3.ap-south-1.amazonaws.com/deepx.png" alt="Deepak Maurya" width="80" height="80" style="border-radius: 50%;"> 
   [LinkedIn](https://www.linkedin.com/in/deepxmaurya/)
+
+---
 
 [![GitHub stars](https://img.shields.io/github/stars/srotas-space/adminx?style=social)](https://github.com/srotas-space/adminx)
 
