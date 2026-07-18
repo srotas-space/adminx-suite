@@ -9,9 +9,35 @@ use crate::registry::get_registered_menus;
 use crate::request::ReqCtx;
 use crate::response::ApiResponse;
 use lazy_static::lazy_static;
+use once_cell::sync::OnceCell;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use tera::{Context, Tera};
+
+/// Default stylesheet: Tailwind's Play CDN. Convenient, but it's a dev-mode build
+/// that needs network access and is blocked by a strict Content-Security-Policy.
+/// Override it (see [`set_tailwind_src`]) with a self-hosted build for production.
+const DEFAULT_TAILWIND_SRC: &str = "https://cdn.tailwindcss.com";
+
+static TAILWIND_SRC: OnceCell<String> = OnceCell::new();
+
+/// Point the admin UI at a different Tailwind/CSS source (e.g. a self-hosted
+/// stylesheet you serve yourself) instead of the CDN default. Set once, before
+/// serving; the `ADMINX_TAILWIND_SRC` env var is honoured as a fallback.
+pub fn set_tailwind_src(src: impl Into<String>) {
+    let _ = TAILWIND_SRC.set(src.into());
+}
+
+/// Resolve the stylesheet source: explicit config, else the env var, else the CDN.
+fn tailwind_src() -> String {
+    if let Some(s) = TAILWIND_SRC.get() {
+        return s.clone();
+    }
+    match std::env::var("ADMINX_TAILWIND_SRC") {
+        Ok(s) if !s.is_empty() => s,
+        _ => DEFAULT_TAILWIND_SRC.to_string(),
+    }
+}
 
 lazy_static! {
     static ref TEMPLATES: Tera = {
@@ -67,6 +93,7 @@ pub fn base_context(ctx: &ReqCtx, title: &str) -> Context {
     c.insert("mount", &ctx.mount);
     c.insert("menus", &get_registered_menus());
     c.insert("is_authenticated", &ctx.claims.is_some());
+    c.insert("tailwind_src", &tailwind_src());
     c
 }
 

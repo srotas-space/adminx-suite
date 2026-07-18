@@ -12,6 +12,7 @@
 
 use crate::request::ReqCtx;
 use once_cell::sync::OnceCell;
+use std::sync::Once;
 
 /// The operation being authorized. Borrows so `Custom` carries a handler's
 /// `&str` name without allocating; it's `Copy`, and the lifetime elides to
@@ -78,6 +79,9 @@ pub fn authorizer() -> Option<&'static dyn Authorizer> {
 /// Then: consult the registered [`Authorizer`] if there is one, otherwise fall
 /// back to the historical `allowed_roles ∩ ctx.roles()` intersection — so with
 /// no authorizer registered this is byte-for-byte the old `is_authorized`.
+/// Warn exactly once — not per request — that the panel is wide open.
+static UNCONFIGURED_WARNED: Once = Once::new();
+
 pub fn authorize(
     ctx: &ReqCtx,
     allowed_roles: &[String],
@@ -85,6 +89,16 @@ pub fn authorize(
     action: Action<'_>,
 ) -> bool {
     if !crate::auth::is_configured() {
+        // A real request reached an access check with auth off: the whole panel
+        // (and API) is public. Fine while prototyping, dangerous in production —
+        // say so loudly, once, so a forgotten `configure_auth` can't hide.
+        UNCONFIGURED_WARNED.call_once(|| {
+            tracing::warn!(
+                "adminx: authentication is NOT configured — every page and API route is \
+                 PUBLIC and RBAC is bypassed. Call `configure_auth(..)` (and seed an admin) \
+                 to secure the panel. This warning is shown once."
+            );
+        });
         return true;
     }
     if crate::auth::mfa_pending(ctx) {

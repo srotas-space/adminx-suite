@@ -21,7 +21,14 @@ pub const COOKIE_NAME: &str = "adminx_token";
 
 #[derive(Clone, Debug)]
 pub struct AuthConfig {
+    /// HS256 signing key. **Rotating this instantly invalidates every existing
+    /// session** — the only built-in "log everyone out" / revoke-all mechanism,
+    /// since sessions are stateless (no server-side store to clear).
     pub jwt_secret: String,
+    /// Cookie/JWT lifetime in seconds. This is also the **maximum window a leaked
+    /// or stolen token stays valid**, because tokens are self-contained and not
+    /// individually revocable — shorter is safer (e.g. `3_600` for 1h), longer is
+    /// more convenient. `86_400` (24h) is a reasonable default.
     pub token_ttl_secs: i64,
     /// Table/collection holding admin users.
     pub admin_table: String,
@@ -565,7 +572,10 @@ fn patch(pairs: &[(&str, serde_json::Value)]) -> serde_json::Map<String, serde_j
         .collect()
 }
 
-/// Clear the auth cookie and return to the login page.
+/// Clear the auth cookie and return to the login page. Logout is **client-side**:
+/// it removes the browser's cookie but cannot invalidate a token already copied
+/// elsewhere — that token remains valid until it expires (`token_ttl_secs`). To
+/// force-revoke sessions, rotate `jwt_secret` (kills all) or wait out a short TTL.
 pub fn handle_logout(ctx: &ReqCtx) -> ApiResponse {
     ApiResponse::redirect(format!("{}/login", ctx.mount))
         .with_header("Set-Cookie", clear_cookie_value())

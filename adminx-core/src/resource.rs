@@ -60,7 +60,7 @@ pub trait Resource: Send + Sync {
     }
     /// Whether delete should soft-delete (set `deleted = true`).
     fn soft_delete(&self) -> bool {
-        self.permit_keys().iter().any(|k| *k == "deleted")
+        self.permit_keys().contains(&"deleted")
     }
 
     /// Custom form layout for create/edit pages. Return `None` to derive fields

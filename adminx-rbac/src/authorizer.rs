@@ -77,11 +77,11 @@ impl DbAuthorizer {
             }
             // (if the entry is already `All`, a specific grant adds nothing)
         }
-        *self.cache.write().unwrap() = grants;
+        *self.cache.write().unwrap_or_else(|e| e.into_inner()) = grants;
         tracing::info!(
             "adminx-rbac: loaded {} grant row(s) across {} role(s)",
             rows.len(),
-            self.cache.read().unwrap().len()
+            self.cache.read().unwrap_or_else(|e| e.into_inner()).len()
         );
         Ok(())
     }
@@ -90,7 +90,7 @@ impl DbAuthorizer {
 impl Authorizer for DbAuthorizer {
     fn can(&self, roles: &[String], resource: &str, action: &Action<'_>) -> bool {
         let action = action.as_str();
-        let grants = self.cache.read().unwrap();
+        let grants = self.cache.read().unwrap_or_else(|e| e.into_inner());
         roles.iter().any(|role| {
             let Some(per_resource) = grants.get(role) else {
                 return false;

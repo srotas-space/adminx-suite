@@ -51,5 +51,8 @@ path = "src/bin/adminx.rs"
 required-features = ["cli"]
 
 [package.metadata.docs.rs]
-# Document a representative combination on docs.rs.
-features = ["axum", "seaorm"]
+# Document a representative combination: one framework (the both-framework guard
+# forbids actix+axum together, so `all-features` can't be used), both storage
+# backends, and rbac. `--cfg docsrs` activates the `doc(cfg(..))` feature badges.
+features = ["axum", "seaorm", "mongo", "rbac"]
+rustdoc-args = ["--cfg", "docsrs"]

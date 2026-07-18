@@ -35,6 +35,7 @@ pub use registry::{all_resources, get_registered_menus, register_resource};
 pub use request::{Claims, ReqCtx};
 pub use resource::Resource;
 pub use response::{ApiBody, ApiResponse};
+pub use ui::set_tailwind_src;
 pub use storage::{
     seed, set_storage, storage, CreateOutcome, ListPage, QueryOptions, Storage, StorageError,
 };

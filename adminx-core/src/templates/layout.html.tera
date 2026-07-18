@@ -6,7 +6,7 @@
   <title>{{ title | default(value="adminx") }}</title>
 
   <script>window.tailwind = { config: { darkMode: 'class' } };</script>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="{{ tailwind_src | safe }}"></script>
 
   <!-- Prevent theme flash -->
   <script>

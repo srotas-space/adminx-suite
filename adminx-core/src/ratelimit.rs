@@ -121,7 +121,7 @@ fn now_secs() -> i64 {
 /// True when `key` has already used up its attempts and the window hasn't
 /// lapsed. Read-only: checking never costs an attempt.
 fn is_limited_at(key: &str, limit: &Limit, now: i64) -> bool {
-    match FAILURES.read().unwrap().get(key) {
+    match FAILURES.read().unwrap_or_else(|e| e.into_inner()).get(key) {
         Some(w) if w.expires_at > now => w.count >= limit.max_attempts,
         _ => false,
     }
@@ -131,7 +131,7 @@ fn is_limited_at(key: &str, limit: &Limit, now: i64) -> bool {
 /// The window is anchored at the *first* failure and not extended by later ones,
 /// so a throttled caller is always let back in after `window_secs`.
 fn record_failure_at(key: &str, limit: &Limit, now: i64) -> u32 {
-    let mut map = FAILURES.write().unwrap();
+    let mut map = FAILURES.write().unwrap_or_else(|e| e.into_inner());
 
     if map.len() >= MAX_TRACKED_KEYS {
         map.retain(|_, w| w.expires_at > now);
@@ -164,14 +164,14 @@ pub fn record_failure(key: &str, limit: &Limit) {
 /// Forget `key`'s failures. Called on a successful authentication so a user who
 /// eventually gets it right isn't punished for the fumbles along the way.
 pub fn reset(key: &str) {
-    FAILURES.write().unwrap().remove(key);
+    FAILURES.write().unwrap_or_else(|e| e.into_inner()).remove(key);
 }
 
 /// Drop all counters. Test-only: the map is process-global, so tests that assert
 /// on counts need a clean slate.
 #[doc(hidden)]
 pub fn clear_all() {
-    FAILURES.write().unwrap().clear();
+    FAILURES.write().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 #[cfg(test)]
@@ -286,11 +286,11 @@ mod tests {
         for i in 0..MAX_TRACKED_KEYS {
             record_failure_at(&format!("key-{i}"), &limit, T0);
         }
-        assert_eq!(FAILURES.read().unwrap().len(), MAX_TRACKED_KEYS);
+        assert_eq!(FAILURES.read().unwrap_or_else(|e| e.into_inner()).len(), MAX_TRACKED_KEYS);
 
         // A later write past the cap sweeps the lapsed ones out.
         record_failure_at("newcomer", &limit, T0 + 61);
-        let len = FAILURES.read().unwrap().len();
+        let len = FAILURES.read().unwrap_or_else(|e| e.into_inner()).len();
         assert!(
             len < MAX_TRACKED_KEYS,
             "expired entries should be pruned, still holding {len}"

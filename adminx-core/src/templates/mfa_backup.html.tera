@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{ title | default(value="Backup codes") }}</title>
   <script>window.tailwind = { config: { darkMode: 'class' } };</script>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="{{ tailwind_src | safe }}"></script>
   <script>
     (function () {
       try {

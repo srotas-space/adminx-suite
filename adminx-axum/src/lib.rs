@@ -75,9 +75,9 @@ fn cookie_from_headers(headers: &HeaderMap, name: &str) -> Option<String> {
         .find_map(|p| p.strip_prefix(&prefix).map(|v| v.to_string()))
 }
 
-fn make_ctx(headers: &HeaderMap, query: &str) -> ReqCtx {
+fn make_ctx(headers: &HeaderMap, query: &str, mount: &str) -> ReqCtx {
     auth::build_ctx(
-        MOUNT,
+        mount,
         query,
         cookie_from_headers(headers, auth::COOKIE_NAME).as_deref(),
         cookie_from_headers(headers, csrf::COOKIE_NAME).as_deref(),
@@ -85,7 +85,7 @@ fn make_ctx(headers: &HeaderMap, query: &str) -> ReqCtx {
 }
 
 /// Build the JSON API + HTML UI sub-router for a single resource.
-fn resource_router(resource: Box<dyn Resource>) -> Router {
+fn resource_router(resource: Box<dyn Resource>, mount: &'static str) -> Router {
     let r: Arc<dyn Resource> = Arc::from(resource);
 
     // ---------- JSON API ----------
@@ -97,7 +97,7 @@ fn resource_router(resource: Box<dyn Resource>) -> Router {
                 move |headers: HeaderMap, RawQuery(q): RawQuery| {
                     let r = r.clone();
                     async move {
-                        let ctx = make_ctx(&headers, &q.unwrap_or_default());
+                        let ctx = make_ctx(&headers, &q.unwrap_or_default(), mount);
                         into_response(r.list(&ctx).await)
                     }
                 }
@@ -106,7 +106,7 @@ fn resource_router(resource: Box<dyn Resource>) -> Router {
                 let r = r.clone();
                 move |headers: HeaderMap, Json(body): Json<Value>| {
                     let r = r.clone();
-                    async move { into_response(r.create(&make_ctx(&headers, ""), body).await) }
+                    async move { into_response(r.create(&make_ctx(&headers, "", mount), body).await) }
                 }
             }),
         )
@@ -116,21 +116,21 @@ fn resource_router(resource: Box<dyn Resource>) -> Router {
                 let r = r.clone();
                 move |headers: HeaderMap, Path(id): Path<String>| {
                     let r = r.clone();
-                    async move { into_response(r.get(&make_ctx(&headers, ""), &id).await) }
+                    async move { into_response(r.get(&make_ctx(&headers, "", mount), &id).await) }
                 }
             })
             .put({
                 let r = r.clone();
                 move |headers: HeaderMap, Path(id): Path<String>, Json(body): Json<Value>| {
                     let r = r.clone();
-                    async move { into_response(r.update(&make_ctx(&headers, ""), &id, body).await) }
+                    async move { into_response(r.update(&make_ctx(&headers, "", mount), &id, body).await) }
                 }
             })
             .delete({
                 let r = r.clone();
                 move |headers: HeaderMap, Path(id): Path<String>| {
                     let r = r.clone();
-                    async move { into_response(r.delete(&make_ctx(&headers, ""), &id).await) }
+                    async move { into_response(r.delete(&make_ctx(&headers, "", mount), &id).await) }
                 }
             }),
         );
@@ -141,7 +141,7 @@ fn resource_router(resource: Box<dyn Resource>) -> Router {
         move |headers: HeaderMap, RawQuery(q): RawQuery| {
             let r = r.clone();
             async move {
-                let ctx = make_ctx(&headers, &q.unwrap_or_default());
+                let ctx = make_ctx(&headers, &q.unwrap_or_default(), mount);
                 into_response(r.list_page(&ctx).await)
             }
         }
@@ -150,35 +150,35 @@ fn resource_router(resource: Box<dyn Resource>) -> Router {
         let r = r.clone();
         move |headers: HeaderMap| {
             let r = r.clone();
-            async move { into_response(r.new_page(&make_ctx(&headers, "")).await) }
+            async move { into_response(r.new_page(&make_ctx(&headers, "", mount)).await) }
         }
     });
     let view = get({
         let r = r.clone();
         move |headers: HeaderMap, Path(id): Path<String>| {
             let r = r.clone();
-            async move { into_response(r.view_page(&make_ctx(&headers, ""), &id).await) }
+            async move { into_response(r.view_page(&make_ctx(&headers, "", mount), &id).await) }
         }
     });
     let edit = get({
         let r = r.clone();
         move |headers: HeaderMap, Path(id): Path<String>| {
             let r = r.clone();
-            async move { into_response(r.edit_page(&make_ctx(&headers, ""), &id).await) }
+            async move { into_response(r.edit_page(&make_ctx(&headers, "", mount), &id).await) }
         }
     });
     let create = post({
         let r = r.clone();
         move |headers: HeaderMap, Form(form): Form<HashMap<String, String>>| {
             let r = r.clone();
-            async move { into_response(r.create_form(&make_ctx(&headers, ""), form).await) }
+            async move { into_response(r.create_form(&make_ctx(&headers, "", mount), form).await) }
         }
     });
     let update = post({
         let r = r.clone();
         move |headers: HeaderMap, Path(id): Path<String>, Form(form): Form<HashMap<String, String>>| {
             let r = r.clone();
-            async move { into_response(r.update_form(&make_ctx(&headers, ""), &id, form).await) }
+            async move { into_response(r.update_form(&make_ctx(&headers, "", mount), &id, form).await) }
         }
     });
     let delete = post({
@@ -186,7 +186,7 @@ fn resource_router(resource: Box<dyn Resource>) -> Router {
         move |headers: HeaderMap, Path(id): Path<String>, Form(mut form): Form<HashMap<String, String>>| {
             let r = r.clone();
             let csrf = form.remove(csrf::FIELD_NAME);
-            async move { into_response(r.delete_form(&make_ctx(&headers, ""), &id, csrf).await) }
+            async move { into_response(r.delete_form(&make_ctx(&headers, "", mount), &id, csrf).await) }
         }
     });
     let action = post({
@@ -198,7 +198,7 @@ fn resource_router(resource: Box<dyn Resource>) -> Router {
             let csrf = form.remove(csrf::FIELD_NAME);
             let payload = ui::form_to_json(form);
             async move {
-                into_response(r.run_action(&make_ctx(&headers, ""), &name, id, payload, csrf).await)
+                into_response(r.run_action(&make_ctx(&headers, "", mount), &name, id, payload, csrf).await)
             }
         }
     });
@@ -216,42 +216,42 @@ fn resource_router(resource: Box<dyn Resource>) -> Router {
     api.merge(ui_routes)
 }
 
-async fn dashboard(headers: HeaderMap) -> Response {
-    let ctx = make_ctx(&headers, "");
+async fn dashboard(headers: HeaderMap, mount: &'static str) -> Response {
+    let ctx = make_ctx(&headers, "", mount);
     if let Some(deny) = auth::guard_ui(&ctx) {
         return into_response(deny);
     }
     into_response(ui::dashboard(&ctx))
 }
 
-async fn login_form(headers: HeaderMap) -> Response {
-    into_response(auth::login_page(&make_ctx(&headers, ""), None))
+async fn login_form(headers: HeaderMap, mount: &'static str) -> Response {
+    into_response(auth::login_page(&make_ctx(&headers, "", mount), None))
 }
 
-async fn login_submit(headers: HeaderMap, Form(form): Form<LoginForm>) -> Response {
-    let ctx = make_ctx(&headers, "");
+async fn login_submit(headers: HeaderMap, mount: &'static str, Form(form): Form<LoginForm>) -> Response {
+    let ctx = make_ctx(&headers, "", mount);
     into_response(auth::handle_login(&ctx, &form.email, &form.password, form.csrf.as_deref()).await)
 }
 
-async fn logout(headers: HeaderMap) -> Response {
-    into_response(auth::handle_logout(&make_ctx(&headers, "")))
+async fn logout(headers: HeaderMap, mount: &'static str) -> Response {
+    into_response(auth::handle_logout(&make_ctx(&headers, "", mount)))
 }
 
-async fn mfa_setup_get(headers: HeaderMap) -> Response {
-    into_response(auth::mfa_setup_page(&make_ctx(&headers, ""), None).await)
+async fn mfa_setup_get(headers: HeaderMap, mount: &'static str) -> Response {
+    into_response(auth::mfa_setup_page(&make_ctx(&headers, "", mount), None).await)
 }
 
-async fn mfa_enable_post(headers: HeaderMap, Form(form): Form<CodeForm>) -> Response {
-    let ctx = make_ctx(&headers, "");
+async fn mfa_enable_post(headers: HeaderMap, mount: &'static str, Form(form): Form<CodeForm>) -> Response {
+    let ctx = make_ctx(&headers, "", mount);
     into_response(auth::handle_mfa_enable(&ctx, &form.code, form.csrf.as_deref()).await)
 }
 
-async fn mfa_verify_get(headers: HeaderMap) -> Response {
-    into_response(auth::mfa_verify_page(&make_ctx(&headers, ""), None).await)
+async fn mfa_verify_get(headers: HeaderMap, mount: &'static str) -> Response {
+    into_response(auth::mfa_verify_page(&make_ctx(&headers, "", mount), None).await)
 }
 
-async fn mfa_verify_post(headers: HeaderMap, Form(form): Form<CodeForm>) -> Response {
-    let ctx = make_ctx(&headers, "");
+async fn mfa_verify_post(headers: HeaderMap, mount: &'static str, Form(form): Form<CodeForm>) -> Response {
+    let ctx = make_ctx(&headers, "", mount);
     into_response(auth::handle_mfa_verify(&ctx, &form.code, form.csrf.as_deref()).await)
 }
 
@@ -261,30 +261,53 @@ async fn health() -> Response {
     into_response(ApiResponse::json(if ok { 200 } else { 503 }, body))
 }
 
-/// Build the full adminx router. Nest it at `/adminx`:
+/// Build the full adminx router for the default `/adminx` mount:
 /// `Router::new().nest("/adminx", adminx_axum::router())`.
 pub fn router() -> Router {
+    router_at(MOUNT)
+}
+
+/// Build the adminx router for a custom mount prefix. Pass the **same** path you
+/// nest it at, so in-page links, redirects, and form actions resolve correctly:
+///
+/// ```ignore
+/// Router::new().nest("/admin", adminx_axum::router_at("/admin"));
+/// ```
+///
+/// The prefix must be a `&'static str` (it is captured by the route handlers).
+pub fn router_at(mount: &'static str) -> Router {
     let mut router = Router::new()
-        .route("/", get(dashboard))
+        .route("/", get(move |h: HeaderMap| dashboard(h, mount)))
         .route("/health", get(health))
-        .route("/login", get(login_form).post(login_submit))
-        .route("/logout", get(logout))
-        .route("/mfa/setup", get(mfa_setup_get))
-        .route("/mfa/enable", post(mfa_enable_post))
-        .route("/mfa/verify", get(mfa_verify_get).post(mfa_verify_post));
+        .route(
+            "/login",
+            get(move |h: HeaderMap| login_form(h, mount))
+                .post(move |h: HeaderMap, f: Form<LoginForm>| login_submit(h, mount, f)),
+        )
+        .route("/logout", get(move |h: HeaderMap| logout(h, mount)))
+        .route("/mfa/setup", get(move |h: HeaderMap| mfa_setup_get(h, mount)))
+        .route(
+            "/mfa/enable",
+            post(move |h: HeaderMap, f: Form<CodeForm>| mfa_enable_post(h, mount, f)),
+        )
+        .route(
+            "/mfa/verify",
+            get(move |h: HeaderMap| mfa_verify_get(h, mount))
+                .post(move |h: HeaderMap, f: Form<CodeForm>| mfa_verify_post(h, mount, f)),
+        );
 
     let resources = all_resources();
-    tracing::info!("adminx-axum: mounting {} resource(s)", resources.len());
+    tracing::info!("adminx-axum: mounting {} resource(s) at '{}'", resources.len(), mount);
 
     for resource in resources {
         let base = format!("/{}", resource.base_path());
         tracing::info!(
             "adminx-axum: mounting '{}' at '{}{}'",
             resource.resource_name(),
-            MOUNT,
+            mount,
             base
         );
-        router = router.nest(&base, resource_router(resource));
+        router = router.nest(&base, resource_router(resource, mount));
     }
 
     router

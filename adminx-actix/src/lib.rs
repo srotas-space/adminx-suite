@@ -63,11 +63,11 @@ fn into_response(api: ApiResponse) -> HttpResponse {
 
 /// Build a request context, verifying the auth cookie into `claims` and
 /// carrying the CSRF cookie through for form posts to check.
-fn make_ctx(req: &HttpRequest) -> ReqCtx {
+fn make_ctx(req: &HttpRequest, mount: &str) -> ReqCtx {
     let token = req.cookie(auth::COOKIE_NAME).map(|c| c.value().to_string());
     let csrf_cookie = req.cookie(csrf::COOKIE_NAME).map(|c| c.value().to_string());
     auth::build_ctx(
-        MOUNT,
+        mount,
         req.query_string(),
         token.as_deref(),
         csrf_cookie.as_deref(),
@@ -75,7 +75,7 @@ fn make_ctx(req: &HttpRequest) -> ReqCtx {
 }
 
 /// Build the JSON API + HTML UI routes for a single resource.
-fn resource_routes(resource: Box<dyn Resource>) -> Scope {
+fn resource_routes(resource: Box<dyn Resource>, mount: &'static str) -> Scope {
     let r: Arc<dyn Resource> = Arc::from(resource);
     let mut scope = web::scope("");
 
@@ -84,21 +84,21 @@ fn resource_routes(resource: Box<dyn Resource>) -> Scope {
         let r = r.clone();
         web::get().to(move |req: HttpRequest| {
             let r = r.clone();
-            async move { into_response(r.list(&make_ctx(&req)).await) }
+            async move { into_response(r.list(&make_ctx(&req, mount)).await) }
         })
     });
     scope = scope.route("/api", {
         let r = r.clone();
         web::post().to(move |req: HttpRequest, body: web::Json<Value>| {
             let r = r.clone();
-            async move { into_response(r.create(&make_ctx(&req), body.into_inner()).await) }
+            async move { into_response(r.create(&make_ctx(&req, mount), body.into_inner()).await) }
         })
     });
     scope = scope.route("/api/{id}", {
         let r = r.clone();
         web::get().to(move |req: HttpRequest, path: web::Path<String>| {
             let r = r.clone();
-            async move { into_response(r.get(&make_ctx(&req), &path.into_inner()).await) }
+            async move { into_response(r.get(&make_ctx(&req, mount), &path.into_inner()).await) }
         })
     });
     scope = scope.route("/api/{id}", {
@@ -108,7 +108,7 @@ fn resource_routes(resource: Box<dyn Resource>) -> Scope {
                 let r = r.clone();
                 async move {
                     into_response(
-                        r.update(&make_ctx(&req), &path.into_inner(), body.into_inner())
+                        r.update(&make_ctx(&req, mount), &path.into_inner(), body.into_inner())
                             .await,
                     )
                 }
@@ -119,7 +119,7 @@ fn resource_routes(resource: Box<dyn Resource>) -> Scope {
         let r = r.clone();
         web::delete().to(move |req: HttpRequest, path: web::Path<String>| {
             let r = r.clone();
-            async move { into_response(r.delete(&make_ctx(&req), &path.into_inner()).await) }
+            async move { into_response(r.delete(&make_ctx(&req, mount), &path.into_inner()).await) }
         })
     });
 
@@ -128,28 +128,28 @@ fn resource_routes(resource: Box<dyn Resource>) -> Scope {
         let r = r.clone();
         web::get().to(move |req: HttpRequest| {
             let r = r.clone();
-            async move { into_response(r.list_page(&make_ctx(&req)).await) }
+            async move { into_response(r.list_page(&make_ctx(&req, mount)).await) }
         })
     });
     scope = scope.route("/new", {
         let r = r.clone();
         web::get().to(move |req: HttpRequest| {
             let r = r.clone();
-            async move { into_response(r.new_page(&make_ctx(&req)).await) }
+            async move { into_response(r.new_page(&make_ctx(&req, mount)).await) }
         })
     });
     scope = scope.route("/view/{id}", {
         let r = r.clone();
         web::get().to(move |req: HttpRequest, path: web::Path<String>| {
             let r = r.clone();
-            async move { into_response(r.view_page(&make_ctx(&req), &path.into_inner()).await) }
+            async move { into_response(r.view_page(&make_ctx(&req, mount), &path.into_inner()).await) }
         })
     });
     scope = scope.route("/edit/{id}", {
         let r = r.clone();
         web::get().to(move |req: HttpRequest, path: web::Path<String>| {
             let r = r.clone();
-            async move { into_response(r.edit_page(&make_ctx(&req), &path.into_inner()).await) }
+            async move { into_response(r.edit_page(&make_ctx(&req, mount), &path.into_inner()).await) }
         })
     });
     scope = scope.route("/create", {
@@ -158,7 +158,7 @@ fn resource_routes(resource: Box<dyn Resource>) -> Scope {
             move |req: HttpRequest, form: web::Form<HashMap<String, String>>| {
                 let r = r.clone();
                 async move {
-                    into_response(r.create_form(&make_ctx(&req), form.into_inner()).await)
+                    into_response(r.create_form(&make_ctx(&req, mount), form.into_inner()).await)
                 }
             },
         )
@@ -172,7 +172,7 @@ fn resource_routes(resource: Box<dyn Resource>) -> Scope {
                 let r = r.clone();
                 async move {
                     into_response(
-                        r.update_form(&make_ctx(&req), &path.into_inner(), form.into_inner())
+                        r.update_form(&make_ctx(&req, mount), &path.into_inner(), form.into_inner())
                             .await,
                     )
                 }
@@ -189,7 +189,7 @@ fn resource_routes(resource: Box<dyn Resource>) -> Scope {
                 let mut form = form.into_inner();
                 let csrf = form.remove(csrf::FIELD_NAME);
                 async move {
-                    into_response(r.delete_form(&make_ctx(&req), &path.into_inner(), csrf).await)
+                    into_response(r.delete_form(&make_ctx(&req, mount), &path.into_inner(), csrf).await)
                 }
             },
         )
@@ -210,7 +210,7 @@ fn resource_routes(resource: Box<dyn Resource>) -> Scope {
                 let payload = ui::form_to_json(form);
                 async move {
                     let (id, name) = path.into_inner();
-                    into_response(r.run_action(&make_ctx(&req), &name, id, payload, csrf).await)
+                    into_response(r.run_action(&make_ctx(&req, mount), &name, id, payload, csrf).await)
                 }
             },
         )
@@ -219,42 +219,42 @@ fn resource_routes(resource: Box<dyn Resource>) -> Scope {
     scope
 }
 
-async fn dashboard(req: HttpRequest) -> HttpResponse {
-    let ctx = make_ctx(&req);
+async fn dashboard(req: HttpRequest, mount: &'static str) -> HttpResponse {
+    let ctx = make_ctx(&req, mount);
     if let Some(deny) = auth::guard_ui(&ctx) {
         return into_response(deny);
     }
     into_response(ui::dashboard(&ctx))
 }
 
-async fn login_form(req: HttpRequest) -> HttpResponse {
-    into_response(auth::login_page(&make_ctx(&req), None))
+async fn login_form(req: HttpRequest, mount: &'static str) -> HttpResponse {
+    into_response(auth::login_page(&make_ctx(&req, mount), None))
 }
 
-async fn login_submit(req: HttpRequest, form: web::Form<LoginForm>) -> HttpResponse {
-    let ctx = make_ctx(&req);
+async fn login_submit(req: HttpRequest, mount: &'static str, form: web::Form<LoginForm>) -> HttpResponse {
+    let ctx = make_ctx(&req, mount);
     into_response(auth::handle_login(&ctx, &form.email, &form.password, form.csrf.as_deref()).await)
 }
 
-async fn logout(req: HttpRequest) -> HttpResponse {
-    into_response(auth::handle_logout(&make_ctx(&req)))
+async fn logout(req: HttpRequest, mount: &'static str) -> HttpResponse {
+    into_response(auth::handle_logout(&make_ctx(&req, mount)))
 }
 
-async fn mfa_setup_get(req: HttpRequest) -> HttpResponse {
-    into_response(auth::mfa_setup_page(&make_ctx(&req), None).await)
+async fn mfa_setup_get(req: HttpRequest, mount: &'static str) -> HttpResponse {
+    into_response(auth::mfa_setup_page(&make_ctx(&req, mount), None).await)
 }
 
-async fn mfa_enable_post(req: HttpRequest, form: web::Form<CodeForm>) -> HttpResponse {
-    let ctx = make_ctx(&req);
+async fn mfa_enable_post(req: HttpRequest, mount: &'static str, form: web::Form<CodeForm>) -> HttpResponse {
+    let ctx = make_ctx(&req, mount);
     into_response(auth::handle_mfa_enable(&ctx, &form.code, form.csrf.as_deref()).await)
 }
 
-async fn mfa_verify_get(req: HttpRequest) -> HttpResponse {
-    into_response(auth::mfa_verify_page(&make_ctx(&req), None).await)
+async fn mfa_verify_get(req: HttpRequest, mount: &'static str) -> HttpResponse {
+    into_response(auth::mfa_verify_page(&make_ctx(&req, mount), None).await)
 }
 
-async fn mfa_verify_post(req: HttpRequest, form: web::Form<CodeForm>) -> HttpResponse {
-    let ctx = make_ctx(&req);
+async fn mfa_verify_post(req: HttpRequest, mount: &'static str, form: web::Form<CodeForm>) -> HttpResponse {
+    let ctx = make_ctx(&req, mount);
     into_response(auth::handle_mfa_verify(&ctx, &form.code, form.csrf.as_deref()).await)
 }
 
@@ -264,33 +264,55 @@ async fn health() -> HttpResponse {
     into_response(ApiResponse::json(if ok { 200 } else { 503 }, body))
 }
 
-/// Build the full adminx Actix scope, mounted at `/adminx`.
+/// Build the full adminx Actix scope, mounted at `/adminx`:
 /// `App::new().service(adminx_actix::scope())`.
 pub fn scope() -> Scope {
-    let mut scope = web::scope(MOUNT)
-        .route("", web::get().to(dashboard))
-        .route("/", web::get().to(dashboard))
+    scope_at(MOUNT)
+}
+
+/// Build the adminx Actix scope at a custom mount prefix. The prefix is both the
+/// scope path and what in-page links, redirects, and form actions are built
+/// from, so one argument keeps them in sync:
+///
+/// ```ignore
+/// App::new().service(adminx_actix::scope_at("/admin"));
+/// ```
+///
+/// The prefix must be a `&'static str` (it is captured by the route handlers).
+pub fn scope_at(mount: &'static str) -> Scope {
+    let mut scope = web::scope(mount)
+        .route("", web::get().to(move |req: HttpRequest| dashboard(req, mount)))
+        .route("/", web::get().to(move |req: HttpRequest| dashboard(req, mount)))
         .route("/health", web::get().to(health))
-        .route("/login", web::get().to(login_form))
-        .route("/login", web::post().to(login_submit))
-        .route("/logout", web::get().to(logout))
-        .route("/mfa/setup", web::get().to(mfa_setup_get))
-        .route("/mfa/enable", web::post().to(mfa_enable_post))
-        .route("/mfa/verify", web::get().to(mfa_verify_get))
-        .route("/mfa/verify", web::post().to(mfa_verify_post));
+        .route("/login", web::get().to(move |req: HttpRequest| login_form(req, mount)))
+        .route(
+            "/login",
+            web::post().to(move |req: HttpRequest, f: web::Form<LoginForm>| login_submit(req, mount, f)),
+        )
+        .route("/logout", web::get().to(move |req: HttpRequest| logout(req, mount)))
+        .route("/mfa/setup", web::get().to(move |req: HttpRequest| mfa_setup_get(req, mount)))
+        .route(
+            "/mfa/enable",
+            web::post().to(move |req: HttpRequest, f: web::Form<CodeForm>| mfa_enable_post(req, mount, f)),
+        )
+        .route("/mfa/verify", web::get().to(move |req: HttpRequest| mfa_verify_get(req, mount)))
+        .route(
+            "/mfa/verify",
+            web::post().to(move |req: HttpRequest, f: web::Form<CodeForm>| mfa_verify_post(req, mount, f)),
+        );
 
     let resources = all_resources();
-    tracing::info!("adminx-actix: mounting {} resource(s)", resources.len());
+    tracing::info!("adminx-actix: mounting {} resource(s) at '{}'", resources.len(), mount);
 
     for resource in resources {
         let base = format!("/{}", resource.base_path());
         tracing::info!(
             "adminx-actix: mounting '{}' at '{}{}'",
             resource.resource_name(),
-            MOUNT,
+            mount,
             base
         );
-        scope = scope.service(web::scope(&base).service(resource_routes(resource)));
+        scope = scope.service(web::scope(&base).service(resource_routes(resource, mount)));
     }
 
     scope

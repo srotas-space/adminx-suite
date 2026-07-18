@@ -3,9 +3,11 @@
 [![crates.io](https://img.shields.io/crates/v/adminx.svg)](https://crates.io/crates/adminx)
 [![docs.rs](https://img.shields.io/docsrs/adminx)](https://docs.rs/adminx)
 [![license: MIT](https://img.shields.io/crates/l/adminx.svg)](./LICENSE)
-![Adminx](https://srotasspace.s3.ap-south-1.amazonaws.com/srotas.svg)
 
-One `Resource` definition → a complete admin panel. Any web framework, any database.
+![QRush](https://srotasspace.s3.ap-south-1.amazonaws.com/srotas.svg)
+
+
+**One `Resource` definition → a complete admin panel.** Any web framework, any database.
 
 A **framework-neutral admin-panel framework** for Rust. Write a resource once and
 serve it over **Actix Web** or **Axum**, backed by **PostgreSQL · MySQL · SQLite**
@@ -701,6 +703,20 @@ enforces access automatically:
 - Unauthenticated **API** request → `401`.
 - A resource is reachable only by principals holding one of its `allowed_roles()`.
 
+> **Sessions & revocation.** The session is a **stateless** signed JWT — there's no
+> server-side session store, so `/adminx/logout` clears the *browser's* cookie but
+> can't invalidate a token that was already copied elsewhere; that token stays
+> valid until it expires. Two levers control the blast radius:
+> - **`token_ttl_secs`** bounds how long any leaked token lives — set it short
+>   (e.g. `3_600`) if that matters more than staying logged in.
+> - **Rotating `jwt_secret`** invalidates **every** session immediately — the
+>   built-in "revoke all" / "log everyone out" switch. (Per-user revocation would
+>   need a stateful session store; not built in.)
+
+> **Don't leave auth off in production.** Until `configure_auth(..)` is called
+> every route is public *and RBAC is bypassed* — adminx logs a loud one-time
+> warning the first time a request hits an access check with auth unconfigured.
+
 **Roles (RBAC).** Each resource declares who may open it; the role comes from the
 admin user's `role` column and travels in the JWT:
 
@@ -1032,6 +1048,17 @@ Conventions used by the demos and the CLI; your app decides what to read.
 | `EMAIL` / `PASSWORD` / `ROLE` | inputs for `adminx create-admin` |
 | `ADMINX_EMAIL` / `ADMINX_PASSWORD` | seeded admin (demo convention) |
 | `ADMINX_SECURE_COOKIE` | `1` when served over HTTPS |
+| `ADMINX_TAILWIND_SRC` | override the UI stylesheet source (see below) |
+
+**Self-hosting the UI stylesheet.** The admin UI loads Tailwind from
+`cdn.tailwindcss.com` by default — convenient, but a dev-mode build that needs
+network access and is blocked by a strict Content-Security-Policy. Point it at a
+self-hosted build instead, either with the `ADMINX_TAILWIND_SRC` env var or in
+code:
+
+```rust
+adminx::set_tailwind_src("/static/tailwind.min.css");   // served by your app
+```
 
 ### Deployment
 

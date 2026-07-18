@@ -11,7 +11,7 @@ lazy_static! {
 
 /// Register a resource globally.
 pub fn register_resource(resource: Box<dyn Resource>) {
-    RESOURCE_REGISTRY.write().unwrap().push(resource);
+    RESOURCE_REGISTRY.write().unwrap_or_else(|e| e.into_inner()).push(resource);
 }
 
 pub fn all_resources() -> Vec<Box<dyn Resource>> {
@@ -25,7 +25,7 @@ pub fn all_resources() -> Vec<Box<dyn Resource>> {
 
 /// Collect and group menus from every registered resource.
 pub fn get_registered_menus() -> Vec<MenuItem> {
-    let resources = RESOURCE_REGISTRY.read().unwrap();
+    let resources = RESOURCE_REGISTRY.read().unwrap_or_else(|e| e.into_inner());
     let mut grouped: HashMap<String, Vec<MenuItem>> = HashMap::new();
     let mut ungrouped: Vec<MenuItem> = Vec::new();
 
@@ -62,9 +62,9 @@ pub fn get_registered_menus() -> Vec<MenuItem> {
 }
 
 pub fn clear_registry() {
-    RESOURCE_REGISTRY.write().unwrap().clear();
+    RESOURCE_REGISTRY.write().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 pub fn resource_count() -> usize {
-    RESOURCE_REGISTRY.read().unwrap().len()
+    RESOURCE_REGISTRY.read().unwrap_or_else(|e| e.into_inner()).len()
 }
