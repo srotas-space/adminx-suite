@@ -67,6 +67,19 @@ pub enum StorageError {
     Backend(String),
 }
 
+impl std::fmt::Display for StorageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StorageError::NotFound => f.write_str("not found"),
+            StorageError::Backend(m) => write!(f, "storage backend error: {m}"),
+        }
+    }
+}
+
+// So `storage()`/`reload()`/`rbac::init(..)` results work with `?` in a
+// `main() -> Result<(), Box<dyn Error>>` and integrate with error libraries.
+impl std::error::Error for StorageError {}
+
 impl From<StorageError> for CoreError {
     fn from(e: StorageError) -> Self {
         match e {

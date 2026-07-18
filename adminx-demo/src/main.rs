@@ -6,6 +6,7 @@
 // box only needs: `JWT_SECRET=... cargo run -p adminx-demo`.
 
 use adminx::prelude::*;
+use adminx::rbac::Ability;
 use adminx::storage::{storage, QueryOptions};
 use axum::response::Redirect;
 use axum::routing::get;
@@ -60,6 +61,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let store = adminx::seaorm::connect(&database_url).await?;
     store.execute_sql(SCHEMA_USERS).await?;
     store.execute_sql(SCHEMA_POSTS).await?;
+    // RBAC tables (adminx_roles, adminx_permissions). `migrate_sql()` is
+    // SQLite-flavoured, matching this demo's backend.
+    for stmt in adminx::rbac::migrate_sql() {
+        store.execute_sql(stmt).await?;
+    }
     set_storage(Box::new(store));
 
     // --- auth ---
@@ -70,12 +76,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         secure_cookie,
     });
 
-    // --- seed admin + sample posts (idempotent) ---
-    seed_admin(&admin_email, &admin_password).await?;
+    // --- seed users + sample posts (idempotent) ---
+    // Three tiers, so the RBAC policy below is visible when you log in as each.
+    seed_user(&admin_email, &admin_password, "admin").await?;
+    seed_user("editor@demo.io", "editorpassword", "editor").await?;
+    seed_user("viewer@demo.io", "viewerpassword", "viewer").await?;
     seed_posts().await;
+
+    // --- RBAC: seed the default policy (only if empty), load it, and register
+    // the authorizer. From now on every route is gated per (role, action,
+    // resource); edit the grants live under Roles / Permissions in the panel. ---
+    adminx::rbac::init(vec![
+        // Full access, including the Roles/Permissions editors.
+        Ability::role("admin").can_manage_all(),
+        // Work with posts (incl. the "publish" custom action) but never delete.
+        Ability::role("editor")
+            .can("list", "posts")
+            .can("read", "posts")
+            .can("create", "posts")
+            .can("update", "posts")
+            .can("publish", "posts"),
+        // Read-only across every resource.
+        Ability::role("viewer").can_read_all(),
+    ])
+    .await?;
 
     // --- resources ---
     register_resource(Box::new(PostResource));
+    // Roles + Permissions editors (admin-only), so grants are editable in-panel.
+    adminx::rbac::register_resources();
 
     // --- serve ---
     let app = Router::new()
@@ -85,19 +114,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = format!("0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("▶ adminx demo listening on http://{addr}/adminx");
-    tracing::info!("  login: {admin_email} / {admin_password}");
+    tracing::info!("  admin  (full access):  {admin_email} / {admin_password}");
+    tracing::info!("  editor (no delete):    editor@demo.io / editorpassword");
+    tracing::info!("  viewer (read-only):    viewer@demo.io / viewerpassword");
     axum::serve(listener, app).await?;
     Ok(())
 }
 
-async fn seed_admin(email: &str, password: &str) -> Result<(), Box<dyn std::error::Error>> {
+/// Seed one admin user with the given `role` (idempotent — skips if the email
+/// already exists). The `role` string is what the RBAC policy keys off.
+async fn seed_user(email: &str, password: &str, role: &str) -> Result<(), Box<dyn std::error::Error>> {
     let exists = matches!(
         storage().find_one_by("adminx_users", "email", email).await,
         Ok(Some(_))
     );
     if !exists {
-        create_admin(email, password, "admin").await?;
-        tracing::info!("seeded admin user: {email}");
+        create_admin(email, password, role).await?;
+        tracing::info!("seeded {role} user: {email}");
     }
     Ok(())
 }

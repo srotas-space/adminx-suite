@@ -5,6 +5,7 @@
 // implementation serves Actix, Axum, or any future adapter, over SQL or Mongo.
 
 use crate::actions::CustomAction;
+use crate::authz::Action;
 use crate::error::CoreError;
 use crate::export::{rows_to_csv, EXPORT_CAP};
 use crate::filters::parse_query;
@@ -77,7 +78,7 @@ pub trait Resource: Send + Sync {
     // ===== DEFAULT CRUD =====
 
     async fn list(&self, ctx: &ReqCtx) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::List) {
             return CoreError::Unauthorized.into();
         }
         let opts = parse_query(&ctx.query);
@@ -93,7 +94,7 @@ pub trait Resource: Send + Sync {
     }
 
     async fn get(&self, ctx: &ReqCtx, id: &str) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::Read) {
             return CoreError::Unauthorized.into();
         }
         match storage().get(self.table_name(), self.primary_key(), id).await {
@@ -104,7 +105,7 @@ pub trait Resource: Send + Sync {
     }
 
     async fn create(&self, ctx: &ReqCtx, body: Value) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::Create) {
             return CoreError::Unauthorized.into();
         }
         let data = match self.filter_writable(body) {
@@ -122,7 +123,7 @@ pub trait Resource: Send + Sync {
     }
 
     async fn update(&self, ctx: &ReqCtx, id: &str, body: Value) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::Update) {
             return CoreError::Unauthorized.into();
         }
         let data = match self.filter_writable(body) {
@@ -144,7 +145,7 @@ pub trait Resource: Send + Sync {
     }
 
     async fn delete(&self, ctx: &ReqCtx, id: &str) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::Delete) {
             return CoreError::Unauthorized.into();
         }
         let soft = self.soft_delete();
@@ -175,7 +176,7 @@ pub trait Resource: Send + Sync {
     }
 
     async fn list_page(&self, ctx: &ReqCtx) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::List) {
             return crate::auth::login_redirect(ctx);
         }
 
@@ -218,7 +219,7 @@ pub trait Resource: Send + Sync {
     }
 
     async fn new_page(&self, ctx: &ReqCtx) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::Create) {
             return crate::auth::login_redirect(ctx);
         }
         let mut c = ui::base_context(ctx, self.resource_name());
@@ -231,7 +232,7 @@ pub trait Resource: Send + Sync {
     }
 
     async fn edit_page(&self, ctx: &ReqCtx, id: &str) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::Update) {
             return crate::auth::login_redirect(ctx);
         }
         let record = match storage().get(self.table_name(), self.primary_key(), id).await {
@@ -250,7 +251,7 @@ pub trait Resource: Send + Sync {
     }
 
     async fn view_page(&self, ctx: &ReqCtx, id: &str) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::Read) {
             return crate::auth::login_redirect(ctx);
         }
         let record = match storage().get(self.table_name(), self.primary_key(), id).await {
@@ -278,7 +279,7 @@ pub trait Resource: Send + Sync {
 
     /// Handle a submitted create form; redirects to the list on success.
     async fn create_form(&self, ctx: &ReqCtx, mut form: HashMap<String, String>) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::Create) {
             return crate::auth::login_redirect(ctx);
         }
         if let Some(reject) = csrf_guard(ctx, form.remove(crate::csrf::FIELD_NAME)) {
@@ -300,7 +301,7 @@ pub trait Resource: Send + Sync {
         id: &str,
         mut form: HashMap<String, String>,
     ) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::Update) {
             return crate::auth::login_redirect(ctx);
         }
         if let Some(reject) = csrf_guard(ctx, form.remove(crate::csrf::FIELD_NAME)) {
@@ -319,7 +320,7 @@ pub trait Resource: Send + Sync {
     /// the submitted hidden field, checked against the cookie before anything
     /// is removed.
     async fn delete_form(&self, ctx: &ReqCtx, id: &str, csrf: Option<String>) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::Delete) {
             return crate::auth::login_redirect(ctx);
         }
         if let Some(reject) = csrf_guard(ctx, csrf) {
@@ -346,7 +347,7 @@ pub trait Resource: Send + Sync {
         body: Value,
         csrf: Option<String>,
     ) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::Custom(name)) {
             return CoreError::Unauthorized.into();
         }
         if let Some(reject) = csrf_guard(ctx, csrf) {
@@ -364,7 +365,7 @@ pub trait Resource: Send + Sync {
 
     /// Export the resource's rows as `json` or `csv` (used by `?download=`).
     async fn export(&self, ctx: &ReqCtx, format: &str) -> ApiResponse {
-        if !self.authorize(ctx) {
+        if !self.authorize(ctx, Action::Export) {
             return crate::auth::login_redirect(ctx);
         }
 
@@ -419,11 +420,12 @@ pub trait Resource: Send + Sync {
 
     // ===== HELPERS =====
 
-    /// Whether the principal in `ctx` may access this resource. Delegates to the
-    /// global auth config: always allowed when auth is not configured, otherwise
-    /// the principal must hold one of `allowed_roles()`.
-    fn authorize(&self, ctx: &ReqCtx) -> bool {
-        crate::auth::is_authorized(ctx, &self.allowed_roles())
+    /// Whether the principal in `ctx` may perform `action` on this resource.
+    /// Delegates to the authorization seam: always allowed when auth is not
+    /// configured; a registered [`Authorizer`](crate::authz::Authorizer) decides
+    /// per action; otherwise the principal must hold one of `allowed_roles()`.
+    fn authorize(&self, ctx: &ReqCtx, action: Action<'_>) -> bool {
+        crate::authz::authorize(ctx, &self.allowed_roles(), self.base_path(), action)
     }
 
     /// Apply the permit/readonly/primary-key rules to an incoming JSON body,

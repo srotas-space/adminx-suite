@@ -15,6 +15,7 @@ or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in)
 - **MFA** — TOTP (authenticator apps) with one-time backup codes.
 - **CSRF protection** — double-submit token on every built-in form (auth + resource).
 - **Rate limiting** — per-account throttling on login and MFA attempts.
+- **Fine-grained RBAC** — optional `adminx-rbac` crate: DB-backed per-(role, action, resource) permissions, editable in the panel.
 - **Custom actions**, **CSV / JSON export**, pagination, sorting, soft-delete.
 - **Seeding + admin CLI** — `adminx create-admin` and `adminx seed` (SQL or Mongo).
 - **Dark-mode UI** (TailwindCSS + Tera).
@@ -34,6 +35,8 @@ or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in)
 - Pluggable auth providers (OAuth / SSO).
 - **Distributed rate limiting** — a shared-store backend so per-account limits hold
   across replicas (today's counters are per-process).
+- **Distributed RBAC cache** — a shared-store/TTL invalidation so `adminx-rbac`
+  permission edits propagate across replicas (today's cache reloads per-process).
 - More storage backends.
 
 Contributions are welcome — see the [issues](https://github.com/srotas-space/adminx/issues).

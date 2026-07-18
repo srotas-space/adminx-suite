@@ -10,6 +10,7 @@
 
 pub mod actions;
 pub mod auth;
+pub mod authz;
 pub mod csrf;
 pub mod error;
 pub mod export;
@@ -26,6 +27,7 @@ pub mod ui;
 
 pub use actions::{ActionFuture, ActionHandler, CustomAction};
 pub use auth::AuthConfig;
+pub use authz::{authorizer, set_authorizer, Action, Authorizer};
 pub use error::CoreError;
 pub use filters::{FilterField, FilterKind, FilterOption};
 pub use menu::{MenuAction, MenuItem};
@@ -43,6 +45,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub mod prelude {
     pub use crate::actions::{ActionFuture, CustomAction};
     pub use crate::auth::{configure as configure_auth, create_admin, AuthConfig};
+    pub use crate::authz::{set_authorizer, Action, Authorizer};
     pub use crate::error::CoreError;
     pub use crate::filters::{FilterField, FilterKind, FilterOption};
     pub use crate::registry::{all_resources, register_resource};

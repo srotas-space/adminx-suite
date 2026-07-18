@@ -179,7 +179,7 @@ pub fn build_ctx(mount: &str, query: &str, token: Option<&str>, csrf: Option<&st
 
 /// True when the session still owes a second factor (password verified but MFA
 /// not yet satisfied). Such a session must not reach protected pages.
-fn mfa_pending(ctx: &ReqCtx) -> bool {
+pub(crate) fn mfa_pending(ctx: &ReqCtx) -> bool {
     matches!(&ctx.claims, Some(c) if c.mfa == MFA_PENDING)
 }
 

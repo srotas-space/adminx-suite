@@ -1,5 +1,9 @@
 # adminx
 
+[![crates.io](https://img.shields.io/crates/v/adminx.svg)](https://crates.io/crates/adminx)
+[![docs.rs](https://img.shields.io/docsrs/adminx)](https://docs.rs/adminx)
+[![license: MIT](https://img.shields.io/crates/l/adminx.svg)](./LICENSE)
+
 > **One `Resource` definition → a complete admin panel.** Any web framework, any database.
 
 A **framework-neutral admin-panel framework** for Rust. Write a resource once and
@@ -12,7 +16,8 @@ your resource code never moves.
 
 - 🧩 &nbsp;Auto **CRUD** — a REST/JSON API *and* a rendered HTML admin UI
 - 🔍 &nbsp;**List filters** — text, select, boolean, and date-range (collapsible sidebar)
-- 🔐 &nbsp;**Auth + RBAC** — JWT-in-cookie login, CSRF-protected forms, rate-limited credentials, role-gated routes
+- 🔐 &nbsp;**Auth + RBAC** — JWT-in-cookie login and role-gated routes, plus **opt-in per-action RBAC** (`adminx-rbac`): DB-backed permissions, editable right in the panel
+- 🛡️ &nbsp;**Hardened by default** — CSRF tokens on every form, per-account rate limiting on login & MFA
 - 🔒 &nbsp;**MFA** — TOTP (authenticator apps) with one-time backup codes
 - ⚡ &nbsp;**Custom actions**, **CSV/JSON export**, pagination, sorting, soft-delete
 - 🌱 &nbsp;**Seeding** and admin-user creation from a **CLI** or from code
@@ -39,6 +44,9 @@ your resource code never moves.
   - [Filters](#filters)
   - [Custom actions](#custom-actions)
   - [Authentication & RBAC](#authentication--rbac)
+  - [CSRF protection](#csrf-protection)
+  - [Rate limiting](#rate-limiting)
+  - [Fine-grained RBAC (`adminx-rbac`)](#fine-grained-rbac-adminx-rbac)
   - [Protecting the panel with HTTP Basic Auth](#protecting-the-panel-with-http-basic-auth)
   - [Multi-factor auth (MFA)](#multi-factor-auth-mfa)
   - [The `adminx` CLI](#the-adminx-cli)
@@ -702,7 +710,9 @@ fn allowed_roles(&self) -> Vec<String> { vec!["admin".into(), "editor".into()] }
 > **Auth is opt-in.** Until `configure_auth(..)` is called, every page is public —
 > handy while prototyping. Call it (and seed an admin) to lock things down.
 
-**CSRF.** Every built-in form post is protected by a double-submit cookie: a
+### CSRF protection
+
+Every built-in form post is protected by a double-submit cookie: a
 random token is set in an `adminx_csrf` cookie and mirrored in a hidden `_csrf`
 field, and the two must match or the post is rejected with a `403`. This covers
 the auth forms (`/login`, `/mfa/enable`, `/mfa/verify`) **and** the resource
@@ -770,6 +780,56 @@ Two things to know about the design:
   flip side is that an attacker can deliberately burn an admin's attempts to keep
   them out — which is why this is a short self-clearing window rather than a
   lockout needing manual intervention.
+
+### Fine-grained RBAC (`adminx-rbac`)
+
+The built-in check is coarse: a resource lists `allowed_roles()` and every
+operation on it shares that list. For **per-action** control — "editors may update
+posts but not delete them" — add the optional `adminx-rbac` crate. It's DB-backed
+and editable at runtime, in the spirit of ActiveAdmin's authorization adapter.
+
+```toml
+adminx = { version = "2", features = ["axum", "seaorm", "rbac"] }
+```
+
+Grants are `(role, action, resource)` rows in an `adminx_permissions` table.
+Actions are `list` / `read` / `create` / `update` / `delete` / `export` and each
+custom action by name; `*` is any resource and `manage` is any action. Declare a
+starting policy in code — it **seeds the DB on first boot**, then the database is
+authoritative and admins edit it in the panel (no redeploy):
+
+```rust
+use adminx::rbac::{self, Ability};
+
+adminx::seaorm::init(&db_url).await?;                  // 1. storage
+adminx::seed(rbac::migrate_sql()).await?;              // 2. tables (SQL backends only; Mongo skips this)
+rbac::init(vec![                                       // 3. seed-if-empty + load cache + register
+    Ability::role("admin").can_manage_all(),
+    Ability::role("editor")
+        .can("update", "posts")
+        .can("publish", "posts"),                      // a custom action, by name
+    Ability::role("viewer").can_read_all(),
+]).await?;
+configure_auth(AuthConfig { /* ... */ });              // 4. turn auth on
+register_resource(Box::new(PostResource));
+rbac::register_resources();                            // 5. in-panel role/permission editors (optional)
+```
+
+How it fits together:
+
+- **Pluggable, no core dependency.** `adminx-rbac` implements an `Authorizer`
+  trait in `adminx-core` and registers it. Without the crate, adminx uses the
+  built-in `allowed_roles()` list exactly as before — RBAC is purely additive.
+- **Storage-agnostic.** Grants are read/written through the same `Storage` trait
+  as everything else, so it works over SeaORM or Mongo. The one asymmetry is
+  table creation: SQL needs `rbac::migrate_sql()` (SQLite-flavoured — adapt the
+  DDL for Postgres/MySQL), Mongo needs nothing.
+- **Fast checks.** Grants load into an in-memory cache once; the per-request
+  decision does no I/O. A permission edit in the panel reloads the cache.
+- **Single-writer caching (v1).** The cache reloads on writes made through *this*
+  process, so a multi-instance deployment editing permissions on one node won't
+  invalidate its peers until they reload. A shared-store/TTL option is on the
+  [ROADMAP](ROADMAP.md).
 
 ### Protecting the panel with HTTP Basic Auth
 

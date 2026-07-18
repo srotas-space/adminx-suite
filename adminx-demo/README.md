@@ -2,10 +2,11 @@
 
 > A complete [`adminx`](../README.md) app you can run in one command and deploy to a single EC2 box.
 
-Built on the single **`adminx`** facade (`features = ["axum", "seaorm"]`):
+Built on the single **`adminx`** facade (`features = ["axum", "seaorm", "rbac"]`):
 
 - **Axum** web framework + **SeaORM / SQLite** storage — no external database to install
-- Cookie-based **auth** with a seeded admin user
+- Cookie-based **auth** with three seeded users at different permission tiers
+- **DB-backed RBAC** (`adminx-rbac`) — per-(role, action, resource) permissions, editable in the panel
 - One resource — **Posts** — with a custom form, a `publish` custom action, and CSV/JSON export
 - Schema + sample data created automatically on first run
 
@@ -17,7 +18,41 @@ JWT_SECRET=$(openssl rand -hex 32) cargo run -p adminx-demo
 ```
 
 That's it — a `adminx_demo.db` SQLite file is created in the working directory,
-tables are created, and an admin user + two sample posts are seeded.
+tables are created, and three users + two sample posts are seeded.
+
+## Trying the RBAC
+
+The demo wires the optional **`adminx-rbac`** crate and seeds a three-tier policy
+on first run (into `adminx_roles` / `adminx_permissions`). Log in as each user to
+feel the difference:
+
+| Login | Role | Can do |
+|---|---|---|
+| `admin@demo.io` / `adminpassword` | `admin` | **everything** (incl. the Roles & Permissions editors) |
+| `editor@demo.io` / `editorpassword` | `editor` | list / read / create / update posts **and** the `publish` action — but **not delete** |
+| `viewer@demo.io` / `viewerpassword` | `viewer` | **read-only** across every resource |
+
+So an editor sees a Delete button that returns a `401`/redirect, while an admin's
+succeeds; a viewer can open records but not create or edit. The policy lives in
+the DB — open **Permissions** in the panel as admin and add or remove a grant,
+and it takes effect immediately (the cache reloads on write). The starting policy
+is declared in `src/main.rs`:
+
+```rust
+adminx::rbac::init(vec![
+    Ability::role("admin").can_manage_all(),
+    Ability::role("editor")
+        .can("list", "posts").can("read", "posts")
+        .can("create", "posts").can("update", "posts")
+        .can("publish", "posts"),          // a custom action, by name
+    Ability::role("viewer").can_read_all(),
+]).await?;
+```
+
+Wiring it took three lines beyond a plain app: create the tables
+(`adminx::rbac::migrate_sql()`), call `adminx::rbac::init(..)`, and — to edit
+grants in the panel — `adminx::rbac::register_resources()`. Drop the `rbac`
+feature and those calls, and the app falls back to plain role-gated routes.
 
 ### Configuration (environment variables)
 
@@ -107,5 +142,7 @@ reachable locally) and add `Environment=ADMINX_SECURE_COOKIE=1`.
 ## Security notes for a real deployment
 - Always set a strong `JWT_SECRET` (`openssl rand -hex 32`).
 - Change the seeded admin password (`ADMINX_PASSWORD`) or delete the seed user.
+- **Delete the demo `editor@demo.io` / `viewer@demo.io` users** — they exist only
+  to show the RBAC tiers and ship with known passwords.
 - Serve over HTTPS and set `ADMINX_SECURE_COOKIE=1`.
 - Restrict the security group to known IPs for an internal admin panel.

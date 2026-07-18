@@ -62,3 +62,9 @@ pub use adminx_seaorm as seaorm;
 /// MongoDB storage (`adminx::mongo::init(uri, db)`). Requires feature `mongo`.
 #[cfg(feature = "mongo")]
 pub use adminx_mongo as mongo;
+
+/// DB-backed RBAC (`adminx::rbac::init(abilities)`). Requires feature `rbac`.
+/// The `Action`, `Authorizer`, and `set_authorizer` items come through the core
+/// re-export above; this adds the `DbAuthorizer` backend and `Ability` builder.
+#[cfg(feature = "rbac")]
+pub use adminx_rbac as rbac;

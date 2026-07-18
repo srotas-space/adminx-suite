@@ -14,8 +14,9 @@ name = "adminx-demo"
 path = "src/main.rs"
 
 [dependencies]
-# Single-name facade — one dep pulls core + the axum and seaorm adapters.
-adminx = { path = "../adminx", features = ["axum", "seaorm"] }
+# Single-name facade — one dep pulls core + the axum and seaorm adapters, plus
+# the optional DB-backed RBAC crate (`rbac` feature).
+adminx = { path = "../adminx", features = ["axum", "seaorm", "rbac"] }
 async-trait = { workspace = true }
 axum = "0.8"
 tokio = { workspace = true }
