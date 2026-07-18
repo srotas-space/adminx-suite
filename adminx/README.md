@@ -12,7 +12,7 @@ your resource code never moves.
 
 - 🧩 &nbsp;Auto **CRUD** — a REST/JSON API *and* a rendered HTML admin UI
 - 🔍 &nbsp;**List filters** — text, select, boolean, and date-range (collapsible sidebar)
-- 🔐 &nbsp;**Auth + RBAC** — JWT-in-cookie login, role-gated routes
+- 🔐 &nbsp;**Auth + RBAC** — JWT-in-cookie login, CSRF-protected forms, rate-limited credentials, role-gated routes
 - 🔒 &nbsp;**MFA** — TOTP (authenticator apps) with one-time backup codes
 - ⚡ &nbsp;**Custom actions**, **CSV/JSON export**, pagination, sorting, soft-delete
 - 🌱 &nbsp;**Seeding** and admin-user creation from a **CLI** or from code
@@ -702,6 +702,75 @@ fn allowed_roles(&self) -> Vec<String> { vec!["admin".into(), "editor".into()] }
 > **Auth is opt-in.** Until `configure_auth(..)` is called, every page is public —
 > handy while prototyping. Call it (and seed an admin) to lock things down.
 
+**CSRF.** Every built-in form post is protected by a double-submit cookie: a
+random token is set in an `adminx_csrf` cookie and mirrored in a hidden `_csrf`
+field, and the two must match or the post is rejected with a `403`. This covers
+the auth forms (`/login`, `/mfa/enable`, `/mfa/verify`) **and** the resource
+forms (create, update, delete, and custom-action buttons). It's automatic — the
+built-in templates already include the field.
+
+Resource-form CSRF follows the same opt-in rule as the rest of auth: it's
+enforced once `configure_auth(..)` is called, and skipped while auth is
+unconfigured (the prototype mode where every page is public anyway). The auth
+forms are always checked.
+
+The auth cookie is already `SameSite=Strict`, which by itself blocks forged posts
+to *authenticated* endpoints. The token matters most for `POST /login`, which
+carries no prior cookie and so gets no SameSite protection: without it an
+attacker can force a victim's browser to log into the *attacker's* account. On
+the already-authenticated resource forms the token is defence in depth — legacy
+browsers, and same-site-but-not-same-origin attackers (a hostile subdomain is
+"same-site").
+
+If you render your **own** form against any of these routes, add the token:
+
+```html
+<input type="hidden" name="_csrf" value="{{ csrf_token }}">
+```
+
+> **Custom-action bodies (behaviour change).** The `/{id}/action/{name}` route now
+> reads a url-encoded **form** body, matching what the action button always sent
+> (previously the button's body was parsed as JSON, so it silently arrived empty).
+> A `custom_actions()` handler now receives its submitted fields as the JSON
+> `body` — an added `<input name="reason">` arrives as `{"reason": "..."}`. If you
+> were POSTing to this endpoint directly with a JSON body, switch to form
+> encoding.
+
+### Rate limiting
+
+Failed password and second-factor attempts are throttled per account, **on by
+default** — a 6-digit TOTP is only a million combinations, so the throttle is
+what makes the second factor worth having. Exceeding a limit returns `429` until
+the window lapses; a successful login clears the count.
+
+| | Default | Meaning |
+|---|---|---|
+| `login` | 10 per 15 min | failed password attempts per account |
+| `mfa` | 5 per 15 min | failed TOTP/backup-code attempts per account |
+
+Tune it (before serving — the first attempt locks the defaults in):
+
+```rust
+use adminx::ratelimit::{self, Limit, RateLimitConfig};
+
+ratelimit::configure(RateLimitConfig {
+    login: Some(Limit::new(5, 600)),   // 5 attempts per 10 minutes
+    mfa: Some(Limit::new(3, 600)),
+    // `None` disables a throttle entirely — only sensible in tests.
+});
+```
+
+Two things to know about the design:
+
+- **Counters are per-process**, held in memory. N replicas behind a load balancer
+  therefore allow N× the attempts. That still bounds the attack, but a hard
+  global limit needs a shared store (see [ROADMAP](ROADMAP.md)).
+- **Keyed by account, not by client address.** This stops a targeted brute force
+  against one admin, but not credential stuffing spread across many accounts. The
+  flip side is that an attacker can deliberately burn an admin's attempts to keep
+  them out — which is why this is a short self-clearing window rather than a
+  lockout needing manual intervention.
+
 ### Protecting the panel with HTTP Basic Auth
 
 The JWT login above is the main gate. If you *also* want a coarse **HTTP Basic**
@@ -1007,6 +1076,8 @@ invalidate all sessions. `adminx-demo` has a fuller **AWS EC2** walkthrough in
 | Login **loops** or lands on `/adminx/mfa/verify` and you're stuck | MFA is on and the authenticator is lost — clear it via SQL/Mongo (see [Managing admin users](#managing-admin-users)). |
 | Every page is **public**, never asks to log in | `configure_auth(..)` wasn't called — auth is opt-in. |
 | Login "succeeds" but bounces back to `/login` | `secure_cookie: true` while on plain `http://` — the browser drops the cookie. Use `secure_cookie: false` for local http. |
+| Login form returns **403** "Your session expired" | The `adminx_csrf` cookie didn't reach the POST. Same `secure_cookie` mismatch as above, or the form was posted from a page served on a different site. Reload `/adminx/login` and retry. |
+| Login returns **429** "Too many attempts" | The per-account throttle tripped (default 10 failures / 15 min). Wait for the window to lapse, or loosen it via `ratelimit::configure` — see [Rate limiting](#rate-limiting). |
 | Mongo: View/Edit links or updates target the wrong record | Add `fn primary_key(&self) -> &'static str { "_id" }` to the resource. |
 | SeaORM: **"relation … does not exist"** | The table wasn't created — run your `CREATE TABLE`/seed. adminx doesn't migrate your app tables. |
 | Publish: **"no matching package named `adminx-core`"** | Publish dependencies first: `adminx-core` → adapters → `adminx`. Each must be on crates.io before the next resolves. |

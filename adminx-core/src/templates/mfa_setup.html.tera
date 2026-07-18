@@ -52,6 +52,7 @@
       <code class="block text-center break-all bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 text-sm text-gray-800 dark:text-gray-200 mb-6">{{ secret }}</code>
 
       <form method="post" action="{{ mount | safe }}/mfa/enable" class="space-y-6">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div>
           <label for="code" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Verification code</label>
           <input type="text" id="code" name="code" required autofocus inputmode="numeric" pattern="[0-9]*"

@@ -20,3 +20,5 @@ adminx-seaorm = { path = "../adminx-seaorm" }
 async-trait.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+# Drives real requests through the router in tests (`ServiceExt::oneshot`).
+tower = { version = "0.5", features = ["util"] }

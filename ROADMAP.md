@@ -13,6 +13,8 @@ or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in)
 - **List filters** — text, select, boolean, and date-range (collapsible sidebar).
 - **Auth & RBAC** — JWT-in-cookie login, role-gated routes.
 - **MFA** — TOTP (authenticator apps) with one-time backup codes.
+- **CSRF protection** — double-submit token on every built-in form (auth + resource).
+- **Rate limiting** — per-account throttling on login and MFA attempts.
 - **Custom actions**, **CSV / JSON export**, pagination, sorting, soft-delete.
 - **Seeding + admin CLI** — `adminx create-admin` and `adminx seed` (SQL or Mongo).
 - **Dark-mode UI** (TailwindCSS + Tera).
@@ -30,6 +32,8 @@ or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in)
 
 - Field-level permissions and audit logging.
 - Pluggable auth providers (OAuth / SSO).
+- **Distributed rate limiting** — a shared-store backend so per-account limits hold
+  across replicas (today's counters are per-process).
 - More storage backends.
 
 Contributions are welcome — see the [issues](https://github.com/srotas-space/adminx/issues).

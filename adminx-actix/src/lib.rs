@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use adminx_core::auth;
+use adminx_core::csrf;
 use adminx_core::registry::all_resources;
 use adminx_core::request::ReqCtx;
 use adminx_core::resource::Resource;
@@ -29,11 +30,16 @@ const MOUNT: &str = "/adminx";
 struct LoginForm {
     email: String,
     password: String,
+    /// Hidden CSRF field; absent on a forged post, hence `Option`.
+    #[serde(rename = "_csrf")]
+    csrf: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct CodeForm {
     code: String,
+    #[serde(rename = "_csrf")]
+    csrf: Option<String>,
 }
 
 /// Convert a neutral response into an Actix response.
@@ -55,10 +61,17 @@ fn into_response(api: ApiResponse) -> HttpResponse {
     }
 }
 
-/// Build a request context, verifying the auth cookie into `claims`.
+/// Build a request context, verifying the auth cookie into `claims` and
+/// carrying the CSRF cookie through for form posts to check.
 fn make_ctx(req: &HttpRequest) -> ReqCtx {
     let token = req.cookie(auth::COOKIE_NAME).map(|c| c.value().to_string());
-    auth::build_ctx(MOUNT, req.query_string(), token.as_deref())
+    let csrf_cookie = req.cookie(csrf::COOKIE_NAME).map(|c| c.value().to_string());
+    auth::build_ctx(
+        MOUNT,
+        req.query_string(),
+        token.as_deref(),
+        csrf_cookie.as_deref(),
+    )
 }
 
 /// Build the JSON API + HTML UI routes for a single resource.
@@ -168,22 +181,36 @@ fn resource_routes(resource: Box<dyn Resource>) -> Scope {
     });
     scope = scope.route("/{id}/delete", {
         let r = r.clone();
-        web::post().to(move |req: HttpRequest, path: web::Path<String>| {
-            let r = r.clone();
-            async move { into_response(r.delete_form(&make_ctx(&req), &path.into_inner()).await) }
-        })
+        web::post().to(
+            move |req: HttpRequest,
+                  path: web::Path<String>,
+                  form: web::Form<HashMap<String, String>>| {
+                let r = r.clone();
+                let mut form = form.into_inner();
+                let csrf = form.remove(csrf::FIELD_NAME);
+                async move {
+                    into_response(r.delete_form(&make_ctx(&req), &path.into_inner(), csrf).await)
+                }
+            },
+        )
     });
 
     // ---------- Custom actions ----------
     scope = scope.route("/{id}/action/{name}", {
         let r = r.clone();
+        // The action button submits a url-encoded form; parse it as one, use the
+        // remaining fields as the action's JSON body, and lift out `_csrf`.
         web::post().to(
-            move |req: HttpRequest, path: web::Path<(String, String)>, body: web::Bytes| {
+            move |req: HttpRequest,
+                  path: web::Path<(String, String)>,
+                  form: web::Form<HashMap<String, String>>| {
                 let r = r.clone();
+                let mut form = form.into_inner();
+                let csrf = form.remove(csrf::FIELD_NAME);
+                let payload = ui::form_to_json(form);
                 async move {
                     let (id, name) = path.into_inner();
-                    let payload: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
-                    into_response(r.run_action(&make_ctx(&req), &name, id, payload).await)
+                    into_response(r.run_action(&make_ctx(&req), &name, id, payload, csrf).await)
                 }
             },
         )
@@ -206,7 +233,7 @@ async fn login_form(req: HttpRequest) -> HttpResponse {
 
 async fn login_submit(req: HttpRequest, form: web::Form<LoginForm>) -> HttpResponse {
     let ctx = make_ctx(&req);
-    into_response(auth::handle_login(&ctx, &form.email, &form.password).await)
+    into_response(auth::handle_login(&ctx, &form.email, &form.password, form.csrf.as_deref()).await)
 }
 
 async fn logout(req: HttpRequest) -> HttpResponse {
@@ -218,7 +245,8 @@ async fn mfa_setup_get(req: HttpRequest) -> HttpResponse {
 }
 
 async fn mfa_enable_post(req: HttpRequest, form: web::Form<CodeForm>) -> HttpResponse {
-    into_response(auth::handle_mfa_enable(&make_ctx(&req), &form.code).await)
+    let ctx = make_ctx(&req);
+    into_response(auth::handle_mfa_enable(&ctx, &form.code, form.csrf.as_deref()).await)
 }
 
 async fn mfa_verify_get(req: HttpRequest) -> HttpResponse {
@@ -226,7 +254,8 @@ async fn mfa_verify_get(req: HttpRequest) -> HttpResponse {
 }
 
 async fn mfa_verify_post(req: HttpRequest, form: web::Form<CodeForm>) -> HttpResponse {
-    into_response(auth::handle_mfa_verify(&make_ctx(&req), &form.code).await)
+    let ctx = make_ctx(&req);
+    into_response(auth::handle_mfa_verify(&ctx, &form.code, form.csrf.as_deref()).await)
 }
 
 async fn health() -> HttpResponse {

@@ -8,6 +8,7 @@
     <form method="post"
           action="{% if is_edit %}{{ mount | safe }}/{{ base_path | safe }}/update/{{ item_id | safe }}{% else %}{{ mount | safe }}/{{ base_path | safe }}/create{% endif %}"
           class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-6 space-y-5">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       {% for field in fields %}
         <div>
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5" for="{{ field.name }}">{{ field.label }}</label>

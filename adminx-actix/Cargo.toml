@@ -18,3 +18,4 @@ actix-web = "4"
 [dev-dependencies]
 adminx-seaorm = { path = "../adminx-seaorm" }
 tokio.workspace = true
+async-trait.workspace = true

@@ -6,6 +6,7 @@
 // the cookie value from their request and hand it back here to verify.
 
 use crate::error::CoreError;
+use crate::ratelimit;
 use crate::request::{Claims, ReqCtx};
 use crate::response::ApiResponse;
 use crate::storage::storage;
@@ -51,6 +52,12 @@ pub fn configure(config: AuthConfig) {
 
 pub fn is_configured() -> bool {
     AUTH_CONFIG.get().is_some()
+}
+
+/// Whether cookies should carry the `Secure` flag. Defaults to `true` (the safe
+/// side) when auth isn't configured. Shared with `crate::csrf`.
+pub(crate) fn secure_cookie() -> bool {
+    config().map(|c| c.secure_cookie).unwrap_or(true)
 }
 
 fn config() -> Option<&'static AuthConfig> {
@@ -139,12 +146,11 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
 // ===== Cookies (built as ApiResponse headers) =====
 
 fn set_cookie_value(token: &str) -> String {
-    let secure = config().map(|c| c.secure_cookie).unwrap_or(true);
     let max_age = config().map(|c| c.token_ttl_secs).unwrap_or(86_400);
     let mut v = format!(
         "{COOKIE_NAME}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
     );
-    if secure {
+    if secure_cookie() {
         v.push_str("; Secure");
     }
     v
@@ -156,13 +162,17 @@ fn clear_cookie_value() -> String {
 
 // ===== Context building & guards =====
 
-/// Build a request context, verifying the cookie token into `claims` if present.
-pub fn build_ctx(mount: &str, query: &str, token: Option<&str>) -> ReqCtx {
+/// Build a request context, verifying the auth cookie into `claims` if present
+/// and carrying the raw CSRF cookie through for `crate::csrf` to check.
+pub fn build_ctx(mount: &str, query: &str, token: Option<&str>, csrf: Option<&str>) -> ReqCtx {
     let mut ctx = ReqCtx::new().with_mount(mount).with_query(query);
     if let Some(t) = token {
         if let Some(claims) = verify_token(t) {
             ctx = ctx.with_claims(claims);
         }
+    }
+    if let Some(c) = csrf {
+        ctx = ctx.with_csrf(c);
     }
     ctx
 }
@@ -208,6 +218,26 @@ pub fn guard_ui(ctx: &ReqCtx) -> Option<ApiResponse> {
 
 // ===== Login / logout handlers =====
 
+/// Message shown when a form post fails the CSRF check. Deliberately vague and
+/// identical for every cause: a forged post learns nothing, and the benign cause
+/// (a token that expired with the browser session) is fixed by simply retrying.
+const CSRF_ERROR: &str = "Your session expired. Please try again.";
+
+/// Shown when an account has burned through its attempts. Says nothing about
+/// whether the account exists or the password was close.
+const THROTTLED_ERROR: &str = "Too many attempts. Please wait a few minutes and try again.";
+
+/// Throttle key for password attempts. Lower-cased so `Admin@x.io` can't be used
+/// to open a fresh budget against `admin@x.io`.
+fn login_key(email: &str) -> String {
+    format!("login:{}", email.to_lowercase())
+}
+
+/// Throttle key for second-factor attempts, keyed by the session's account.
+fn mfa_key(email: &str) -> String {
+    format!("mfa:{}", email.to_lowercase())
+}
+
 /// Render the login page (optionally with an error message).
 pub fn login_page(ctx: &ReqCtx, error: Option<&str>) -> ApiResponse {
     let mut c = ui::base_context(ctx, "Sign in");
@@ -216,20 +246,55 @@ pub fn login_page(ctx: &ReqCtx, error: Option<&str>) -> ApiResponse {
     if let Some(e) = error {
         c.insert("error", e);
     }
-    ui::render("login.html", &c)
+    ui::render_with_csrf(ctx, c, "login.html")
 }
 
 /// Validate credentials against the admin table and, on success, redirect to the
-/// dashboard with the auth cookie set.
-pub async fn handle_login(ctx: &ReqCtx, email: &str, password: &str) -> ApiResponse {
+/// dashboard with the auth cookie set. `csrf` is the submitted hidden field; it
+/// must match the CSRF cookie or the post is rejected before any lookup.
+pub async fn handle_login(
+    ctx: &ReqCtx,
+    email: &str,
+    password: &str,
+    csrf: Option<&str>,
+) -> ApiResponse {
+    // Checked first: an unauthenticated endpoint gets no `SameSite` protection,
+    // so this is the only thing standing between a forged post and a login. It
+    // also keeps forged traffic off the database.
+    if !crate::csrf::verify(ctx, csrf) {
+        let mut resp = login_page(ctx, Some(CSRF_ERROR));
+        resp.status = 403;
+        return resp;
+    }
+
     let cfg = match config() {
         Some(c) => c,
         None => return CoreError::Internal("auth not configured".into()).into(),
     };
 
+    // Throttle before the lookup, so a throttled attacker can't even use this to
+    // probe which emails exist (and doesn't get to spend a bcrypt verify).
+    let key = login_key(email);
+    if let Some(limit) = ratelimit::login_limit() {
+        if ratelimit::is_limited(&key, limit) {
+            let mut resp = login_page(ctx, Some(THROTTLED_ERROR));
+            resp.status = 429;
+            return resp;
+        }
+    }
+
+    // A miss counts against the limit exactly like a wrong password: if only real
+    // accounts were throttled, the difference would enumerate them.
+    let fail = |ctx: &ReqCtx| {
+        if let Some(limit) = ratelimit::login_limit() {
+            ratelimit::record_failure(&key, limit);
+        }
+        login_page(ctx, Some("Invalid email or password"))
+    };
+
     let user = match storage().find_one_by(&cfg.admin_table, "email", email).await {
         Ok(Some(u)) => u,
-        Ok(None) => return login_page(ctx, Some("Invalid email or password")),
+        Ok(None) => return fail(ctx),
         Err(e) => return CoreError::from(e).into(),
     };
 
@@ -238,8 +303,9 @@ pub async fn handle_login(ctx: &ReqCtx, email: &str, password: &str) -> ApiRespo
         .and_then(|v| v.as_str())
         .unwrap_or("");
     if !verify_password(password, hash) {
-        return login_page(ctx, Some("Invalid email or password"));
+        return fail(ctx);
     }
+    ratelimit::reset(&key);
 
     let role = user.get("role").and_then(|v| v.as_str()).unwrap_or("admin");
     let sub = json_id(&user).unwrap_or_else(|| email.to_string());
@@ -363,11 +429,16 @@ pub async fn mfa_setup_page(ctx: &ReqCtx, error: Option<&str>) -> ApiResponse {
     if let Some(e) = error {
         c.insert("error", e);
     }
-    ui::render("mfa_setup.html", &c)
+    ui::render_with_csrf(ctx, c, "mfa_setup.html")
 }
 
 /// Confirm the code, enable MFA, generate backup codes, and show them once.
-pub async fn handle_mfa_enable(ctx: &ReqCtx, code: &str) -> ApiResponse {
+pub async fn handle_mfa_enable(ctx: &ReqCtx, code: &str, csrf: Option<&str>) -> ApiResponse {
+    if !crate::csrf::verify(ctx, csrf) {
+        let mut resp = mfa_setup_page(ctx, Some(CSRF_ERROR)).await;
+        resp.status = 403;
+        return resp;
+    }
     let user = match current_user(ctx).await {
         Some(u) => u,
         None => return ApiResponse::redirect(format!("{}/login", ctx.mount)),
@@ -429,11 +500,16 @@ pub async fn mfa_verify_page(ctx: &ReqCtx, error: Option<&str>) -> ApiResponse {
     if let Some(e) = error {
         c.insert("error", e);
     }
-    ui::render("mfa_verify.html", &c)
+    ui::render_with_csrf(ctx, c, "mfa_verify.html")
 }
 
 /// Verify a TOTP or one-time backup code and, on success, upgrade the session.
-pub async fn handle_mfa_verify(ctx: &ReqCtx, code: &str) -> ApiResponse {
+pub async fn handle_mfa_verify(ctx: &ReqCtx, code: &str, csrf: Option<&str>) -> ApiResponse {
+    if !crate::csrf::verify(ctx, csrf) {
+        let mut resp = mfa_verify_page(ctx, Some(CSRF_ERROR)).await;
+        resp.status = 403;
+        return resp;
+    }
     let user = match current_user(ctx).await {
         Some(u) => u,
         None => return ApiResponse::redirect(format!("{}/login", ctx.mount)),
@@ -444,9 +520,22 @@ pub async fn handle_mfa_verify(ctx: &ReqCtx, code: &str) -> ApiResponse {
         return CoreError::Internal("user row has no id".into()).into();
     };
 
+    // A 6-digit code is only 10^6 possibilities, so this throttle — not the code
+    // itself — is what makes the second factor hold up.
+    let key = mfa_key(&email);
+    let limit = ratelimit::mfa_limit();
+    if let Some(l) = limit {
+        if ratelimit::is_limited(&key, l) {
+            let mut resp = mfa_verify_page(ctx, Some(THROTTLED_ERROR)).await;
+            resp.status = 429;
+            return resp;
+        }
+    }
+
     // 1) Try the authenticator code.
     if let Some(secret) = nonempty_str(&user, "mfa_secret") {
         if crate::mfa::check_code(secret, &email, code) {
+            ratelimit::reset(&key);
             return authed_redirect(&id, &email, role, ctx.mount.clone());
         }
     }
@@ -457,10 +546,14 @@ pub async fn handle_mfa_verify(ctx: &ReqCtx, code: &str) -> ApiResponse {
             if let Err(e) = update_user(&id, patch(&[("mfa_backup_codes", remaining.into())])).await {
                 return e.into();
             }
+            ratelimit::reset(&key);
             return authed_redirect(&id, &email, role, ctx.mount.clone());
         }
     }
 
+    if let Some(l) = limit {
+        ratelimit::record_failure(&key, l);
+    }
     mfa_verify_page(ctx, Some("Invalid code. Try again or use a backup code.")).await
 }
 

@@ -41,6 +41,7 @@
       {% endif %}
 
       <form method="post" action="{{ mount | safe }}/mfa/verify" class="space-y-6">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <div>
           <label for="code" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Code</label>
           <input type="text" id="code" name="code" required autofocus autocomplete="one-time-code" placeholder="123456"

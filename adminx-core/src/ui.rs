@@ -46,6 +46,20 @@ pub fn render(name: &str, ctx: &Context) -> ApiResponse {
     }
 }
 
+/// Render a page that contains a POST form, putting a CSRF token in scope as
+/// `csrf_token` and setting the cookie when a fresh one had to be minted. Every
+/// template rendered through this must echo the token into a hidden `_csrf`
+/// field, or its form will be rejected by [`crate::csrf::verify`] on submit.
+pub fn render_with_csrf(ctx: &ReqCtx, mut context: Context, template: &str) -> ApiResponse {
+    let (token, cookie) = crate::csrf::ensure(ctx);
+    context.insert("csrf_token", &token);
+    let resp = render(template, &context);
+    match cookie {
+        Some(v) => resp.with_header("Set-Cookie", v),
+        None => resp,
+    }
+}
+
 /// Base template context: title, mount prefix, and the navigation menus.
 pub fn base_context(ctx: &ReqCtx, title: &str) -> Context {
     let mut c = Context::new();

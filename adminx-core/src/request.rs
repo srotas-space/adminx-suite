@@ -1,12 +1,12 @@
 // adminx-core/src/request.rs
 //
 // A neutral request context. Adapters build this from their framework's request
-// (extracting the query string, path params, and — later — authenticated
-// claims) and hand it to Resource methods.
+// (extracting the query string, path params, authenticated claims, and the CSRF
+// cookie) and hand it to Resource methods.
 
 use std::collections::HashMap;
 
-/// Authenticated principal, populated by an adapter's auth layer (future work).
+/// Authenticated principal, decoded from the auth cookie by `auth::build_ctx`.
 #[derive(Debug, Clone, Default)]
 pub struct Claims {
     pub sub: String,
@@ -27,6 +27,9 @@ pub struct ReqCtx {
     pub path_params: HashMap<String, String>,
     pub headers: HashMap<String, String>,
     pub claims: Option<Claims>,
+    /// Raw CSRF cookie value, if the request carried one. Compared against the
+    /// hidden form field on POST; see `crate::csrf`.
+    pub csrf: Option<String>,
 }
 
 impl ReqCtx {
@@ -46,6 +49,11 @@ impl ReqCtx {
 
     pub fn with_claims(mut self, claims: Claims) -> Self {
         self.claims = Some(claims);
+        self
+    }
+
+    pub fn with_csrf(mut self, csrf: impl Into<String>) -> Self {
+        self.csrf = Some(csrf.into());
         self
     }
 

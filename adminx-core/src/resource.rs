@@ -213,7 +213,8 @@ pub trait Resource: Send + Sync {
         c.insert("current_filters", &current_filters);
         c.insert("has_filters", &(!filter_fields.is_empty()));
         c.insert("has_active_filters", &(!opts.filters.is_empty()));
-        ui::render("list.html", &c)
+        // Each row carries a delete form, so the page needs a CSRF token.
+        ui::render_with_csrf(ctx, c, "list.html")
     }
 
     async fn new_page(&self, ctx: &ReqCtx) -> ApiResponse {
@@ -226,7 +227,7 @@ pub trait Resource: Send + Sync {
         c.insert("fields", &self.form_fields());
         c.insert("is_edit", &false);
         c.insert("record", &json!({}));
-        ui::render("form.html", &c)
+        ui::render_with_csrf(ctx, c, "form.html")
     }
 
     async fn edit_page(&self, ctx: &ReqCtx, id: &str) -> ApiResponse {
@@ -245,7 +246,7 @@ pub trait Resource: Send + Sync {
         c.insert("is_edit", &true);
         c.insert("item_id", &id);
         c.insert("record", &record);
-        ui::render("form.html", &c)
+        ui::render_with_csrf(ctx, c, "form.html")
     }
 
     async fn view_page(&self, ctx: &ReqCtx, id: &str) -> ApiResponse {
@@ -271,13 +272,17 @@ pub trait Resource: Send + Sync {
         c.insert("headers", &headers);
         c.insert("record", &record);
         c.insert("actions", &actions);
-        ui::render("view.html", &c)
+        // The detail page renders a POST form per custom action.
+        ui::render_with_csrf(ctx, c, "view.html")
     }
 
     /// Handle a submitted create form; redirects to the list on success.
-    async fn create_form(&self, ctx: &ReqCtx, form: HashMap<String, String>) -> ApiResponse {
+    async fn create_form(&self, ctx: &ReqCtx, mut form: HashMap<String, String>) -> ApiResponse {
         if !self.authorize(ctx) {
             return crate::auth::login_redirect(ctx);
+        }
+        if let Some(reject) = csrf_guard(ctx, form.remove(crate::csrf::FIELD_NAME)) {
+            return reject;
         }
         let body = ui::form_to_json(form);
         let resp = self.create(ctx, body).await;
@@ -293,10 +298,13 @@ pub trait Resource: Send + Sync {
         &self,
         ctx: &ReqCtx,
         id: &str,
-        form: HashMap<String, String>,
+        mut form: HashMap<String, String>,
     ) -> ApiResponse {
         if !self.authorize(ctx) {
             return crate::auth::login_redirect(ctx);
+        }
+        if let Some(reject) = csrf_guard(ctx, form.remove(crate::csrf::FIELD_NAME)) {
+            return reject;
         }
         let body = ui::form_to_json(form);
         let resp = self.update(ctx, id, body).await;
@@ -307,10 +315,15 @@ pub trait Resource: Send + Sync {
         }
     }
 
-    /// Handle a delete from the list UI; redirects back to the list.
-    async fn delete_form(&self, ctx: &ReqCtx, id: &str) -> ApiResponse {
+    /// Handle a delete from the list UI; redirects back to the list. `csrf` is
+    /// the submitted hidden field, checked against the cookie before anything
+    /// is removed.
+    async fn delete_form(&self, ctx: &ReqCtx, id: &str, csrf: Option<String>) -> ApiResponse {
         if !self.authorize(ctx) {
             return crate::auth::login_redirect(ctx);
+        }
+        if let Some(reject) = csrf_guard(ctx, csrf) {
+            return reject;
         }
         let resp = self.delete(ctx, id).await;
         if resp.status < 300 {
@@ -322,16 +335,22 @@ pub trait Resource: Send + Sync {
 
     // ===== CUSTOM ACTIONS =====
 
-    /// Look up a custom action by name and run it (after an auth check).
+    /// Look up a custom action by name and run it (after auth + CSRF checks).
+    /// `csrf` is the submitted hidden field; the action button posts a form, so
+    /// it's guarded like the other mutating form handlers.
     async fn run_action(
         &self,
         ctx: &ReqCtx,
         name: &str,
         id: String,
         body: Value,
+        csrf: Option<String>,
     ) -> ApiResponse {
         if !self.authorize(ctx) {
             return CoreError::Unauthorized.into();
+        }
+        if let Some(reject) = csrf_guard(ctx, csrf) {
+            return reject;
         }
         for action in self.custom_actions() {
             if action.name == name {
@@ -447,5 +466,30 @@ pub trait Resource: Send + Sync {
 impl Clone for Box<dyn Resource> {
     fn clone(&self) -> Self {
         self.clone_box()
+    }
+}
+
+/// CSRF check shared by every mutating form handler. Returns `Some(reject)` when
+/// the submitted `_csrf` field is missing or doesn't match the cookie, and
+/// `None` when the post may proceed. Taking the token by value lets callers hand
+/// over the value they lifted out of the form map with `remove`.
+fn csrf_guard(ctx: &ReqCtx, submitted: Option<String>) -> Option<ApiResponse> {
+    // Mirrors `is_authorized`: with auth unconfigured the whole panel is public
+    // by design, so form posts stay frictionless too. Once auth is on, so is this.
+    if !crate::auth::is_configured() {
+        return None;
+    }
+    if crate::csrf::verify(ctx, submitted.as_deref()) {
+        None
+    } else {
+        // A 403 the browser can read. These posts are already SameSite-protected,
+        // so this fires mainly on a token that lapsed with the browser session —
+        // reloading the page mints a fresh one.
+        Some(ApiResponse::html(
+            403,
+            "<h1>403 Forbidden</h1><p>Your session expired or the request could \
+             not be verified. Please reload the page and try again.</p>"
+                .to_string(),
+        ))
     }
 }

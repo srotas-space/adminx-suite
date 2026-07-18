@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use adminx_core::auth;
+use adminx_core::csrf;
 use adminx_core::registry::all_resources;
 use adminx_core::request::ReqCtx;
 use adminx_core::resource::Resource;
@@ -32,11 +33,16 @@ const MOUNT: &str = "/adminx";
 struct LoginForm {
     email: String,
     password: String,
+    /// Hidden CSRF field; absent on a forged post, hence `Option`.
+    #[serde(rename = "_csrf")]
+    csrf: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct CodeForm {
     code: String,
+    #[serde(rename = "_csrf")]
+    csrf: Option<String>,
 }
 
 /// Convert a neutral response into an Axum response.
@@ -59,10 +65,10 @@ fn into_response(api: ApiResponse) -> Response {
     }
 }
 
-/// Pull the adminx auth token out of the `Cookie` request header.
-fn token_from_headers(headers: &HeaderMap) -> Option<String> {
+/// Pull a named cookie out of the `Cookie` request header.
+fn cookie_from_headers(headers: &HeaderMap, name: &str) -> Option<String> {
     let cookie = headers.get(COOKIE)?.to_str().ok()?;
-    let prefix = format!("{}=", auth::COOKIE_NAME);
+    let prefix = format!("{name}=");
     cookie
         .split(';')
         .map(|p| p.trim())
@@ -70,7 +76,12 @@ fn token_from_headers(headers: &HeaderMap) -> Option<String> {
 }
 
 fn make_ctx(headers: &HeaderMap, query: &str) -> ReqCtx {
-    auth::build_ctx(MOUNT, query, token_from_headers(headers).as_deref())
+    auth::build_ctx(
+        MOUNT,
+        query,
+        cookie_from_headers(headers, auth::COOKIE_NAME).as_deref(),
+        cookie_from_headers(headers, csrf::COOKIE_NAME).as_deref(),
+    )
 }
 
 /// Build the JSON API + HTML UI sub-router for a single resource.
@@ -172,18 +183,22 @@ fn resource_router(resource: Box<dyn Resource>) -> Router {
     });
     let delete = post({
         let r = r.clone();
-        move |headers: HeaderMap, Path(id): Path<String>| {
+        move |headers: HeaderMap, Path(id): Path<String>, Form(mut form): Form<HashMap<String, String>>| {
             let r = r.clone();
-            async move { into_response(r.delete_form(&make_ctx(&headers, ""), &id).await) }
+            let csrf = form.remove(csrf::FIELD_NAME);
+            async move { into_response(r.delete_form(&make_ctx(&headers, ""), &id, csrf).await) }
         }
     });
     let action = post({
         let r = r.clone();
-        move |headers: HeaderMap, Path((id, name)): Path<(String, String)>, bytes: axum::body::Bytes| {
+        // The action button submits a url-encoded form, so parse it as one (the
+        // remaining fields become the action's JSON body) and lift out `_csrf`.
+        move |headers: HeaderMap, Path((id, name)): Path<(String, String)>, Form(mut form): Form<HashMap<String, String>>| {
             let r = r.clone();
+            let csrf = form.remove(csrf::FIELD_NAME);
+            let payload = ui::form_to_json(form);
             async move {
-                let payload: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
-                into_response(r.run_action(&make_ctx(&headers, ""), &name, id, payload).await)
+                into_response(r.run_action(&make_ctx(&headers, ""), &name, id, payload, csrf).await)
             }
         }
     });
@@ -215,7 +230,7 @@ async fn login_form(headers: HeaderMap) -> Response {
 
 async fn login_submit(headers: HeaderMap, Form(form): Form<LoginForm>) -> Response {
     let ctx = make_ctx(&headers, "");
-    into_response(auth::handle_login(&ctx, &form.email, &form.password).await)
+    into_response(auth::handle_login(&ctx, &form.email, &form.password, form.csrf.as_deref()).await)
 }
 
 async fn logout(headers: HeaderMap) -> Response {
@@ -227,7 +242,8 @@ async fn mfa_setup_get(headers: HeaderMap) -> Response {
 }
 
 async fn mfa_enable_post(headers: HeaderMap, Form(form): Form<CodeForm>) -> Response {
-    into_response(auth::handle_mfa_enable(&make_ctx(&headers, ""), &form.code).await)
+    let ctx = make_ctx(&headers, "");
+    into_response(auth::handle_mfa_enable(&ctx, &form.code, form.csrf.as_deref()).await)
 }
 
 async fn mfa_verify_get(headers: HeaderMap) -> Response {
@@ -235,7 +251,8 @@ async fn mfa_verify_get(headers: HeaderMap) -> Response {
 }
 
 async fn mfa_verify_post(headers: HeaderMap, Form(form): Form<CodeForm>) -> Response {
-    into_response(auth::handle_mfa_verify(&make_ctx(&headers, ""), &form.code).await)
+    let ctx = make_ctx(&headers, "");
+    into_response(auth::handle_mfa_verify(&ctx, &form.code, form.csrf.as_deref()).await)
 }
 
 async fn health() -> Response {
