@@ -3,7 +3,7 @@ name = "adminx"
 # v2 — the framework-neutral redesign, successor to the monolithic v1.0.0
 # (Actix + MongoDB). This crate is a thin facade: it re-exports the neutral
 # core plus whichever framework/storage adapters you enable via features.
-version = "2.1.0"
+version = "2.1.1"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
