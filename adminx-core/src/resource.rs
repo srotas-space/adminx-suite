@@ -5,6 +5,7 @@
 // implementation serves Actix, Axum, or any future adapter, over SQL or Mongo.
 
 use crate::actions::CustomAction;
+use crate::audit;
 use crate::authz::Action;
 use crate::error::CoreError;
 use crate::export::{rows_to_csv, EXPORT_CAP};
@@ -112,12 +113,28 @@ pub trait Resource: Send + Sync {
             Ok(d) => d,
             Err(resp) => return resp,
         };
+        // Only pay for the copy when something is listening.
+        let snapshot = audit::is_enabled().then(|| data.clone());
         match storage().create(self.table_name(), data).await {
-            Ok(CreateOutcome { last_insert_id }) => ApiResponse::created(json!({
-                "success": true,
-                "message": format!("{} created successfully", self.resource_name()),
-                "last_insert_id": last_insert_id,
-            })),
+            Ok(CreateOutcome { last_insert_id }) => {
+                if let Some(written) = snapshot {
+                    let entry = audit::AuditEntry::new(
+                        ctx,
+                        self.base_path(),
+                        last_insert_id.clone().unwrap_or_default(),
+                        audit::Event::Create,
+                        audit::diff(None, &written),
+                    );
+                    if let Some(reject) = audit::emit(entry).await {
+                        return reject;
+                    }
+                }
+                ApiResponse::created(json!({
+                    "success": true,
+                    "message": format!("{} created successfully", self.resource_name()),
+                    "last_insert_id": last_insert_id,
+                }))
+            }
             Err(e) => CoreError::from(e).into(),
         }
     }
@@ -130,15 +147,46 @@ pub trait Resource: Send + Sync {
             Ok(d) => d,
             Err(resp) => return resp,
         };
+        // The row as it stands, read only when auditing is on — this is the
+        // extra query, and an unaudited app never issues it. A read failure
+        // degrades the diff to "everything is new" rather than blocking the write.
+        let (before, snapshot) = if audit::is_enabled() {
+            let before = storage()
+                .get(self.table_name(), self.primary_key(), id)
+                .await
+                .unwrap_or(None);
+            (before, Some(data.clone()))
+        } else {
+            (None, None)
+        };
+
         match storage()
             .update(self.table_name(), self.primary_key(), id, data)
             .await
         {
-            Ok(n) if n > 0 => ApiResponse::ok(json!({
-                "success": true,
-                "message": format!("{} updated successfully", self.resource_name()),
-                "modified_count": n,
-            })),
+            Ok(n) if n > 0 => {
+                if let Some(written) = snapshot {
+                    let changes = audit::diff(before.as_ref(), &written);
+                    // A save that changed nothing is noise, not history.
+                    if !changes.is_empty() {
+                        let entry = audit::AuditEntry::new(
+                            ctx,
+                            self.base_path(),
+                            id,
+                            audit::Event::Update,
+                            changes,
+                        );
+                        if let Some(reject) = audit::emit(entry).await {
+                            return reject;
+                        }
+                    }
+                }
+                ApiResponse::ok(json!({
+                    "success": true,
+                    "message": format!("{} updated successfully", self.resource_name()),
+                    "modified_count": n,
+                }))
+            }
             Ok(_) => CoreError::NotFound.into(),
             Err(e) => CoreError::from(e).into(),
         }
@@ -149,16 +197,43 @@ pub trait Resource: Send + Sync {
             return CoreError::Unauthorized.into();
         }
         let soft = self.soft_delete();
+
+        // Capture the record before it goes: for a hard delete this is the only
+        // surviving copy, which is the whole point of auditing a destroy.
+        let before = if audit::is_enabled() {
+            storage()
+                .get(self.table_name(), self.primary_key(), id)
+                .await
+                .unwrap_or(None)
+        } else {
+            None
+        };
+
         match storage()
             .delete(self.table_name(), self.primary_key(), id, soft)
             .await
         {
-            Ok(n) if n > 0 => ApiResponse::ok(json!({
-                "success": true,
-                "message": format!("{} deleted successfully", self.resource_name()),
-                "soft_delete": soft,
-                "affected": n,
-            })),
+            Ok(n) if n > 0 => {
+                if audit::is_enabled() {
+                    let changes = before.as_ref().map(audit::diff_removed).unwrap_or_default();
+                    let entry = audit::AuditEntry::new(
+                        ctx,
+                        self.base_path(),
+                        id,
+                        audit::Event::Delete,
+                        changes,
+                    );
+                    if let Some(reject) = audit::emit(entry).await {
+                        return reject;
+                    }
+                }
+                ApiResponse::ok(json!({
+                    "success": true,
+                    "message": format!("{} deleted successfully", self.resource_name()),
+                    "soft_delete": soft,
+                    "affected": n,
+                }))
+            }
             Ok(_) => CoreError::NotFound.into(),
             Err(e) => CoreError::from(e).into(),
         }

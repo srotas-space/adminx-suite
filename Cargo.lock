@@ -196,6 +196,7 @@ name = "adminx"
 version = "3.0.0"
 dependencies = [
  "adminx-actix",
+ "adminx-audit",
  "adminx-axum",
  "adminx-core",
  "adminx-mongo",
@@ -216,6 +217,19 @@ dependencies = [
  "adminx-seaorm",
  "async-trait",
  "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "adminx-audit"
+version = "3.0.0"
+dependencies = [
+ "adminx-core",
+ "async-trait",
+ "chrono",
+ "once_cell",
  "serde_json",
  "tokio",
  "tracing",

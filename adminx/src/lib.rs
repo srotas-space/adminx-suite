@@ -82,3 +82,10 @@ pub use adminx_mongo as mongo;
 #[cfg(feature = "rbac")]
 #[cfg_attr(docsrs, doc(cfg(feature = "rbac")))]
 pub use adminx_rbac as rbac;
+
+/// Audit logging (`adminx::audit::init(AuditConfig::default())`). Requires
+/// feature `audit`. The `Auditor` trait and `set_auditor` come through the core
+/// re-export above; this adds the storage-backed sink and the in-panel viewer.
+#[cfg(feature = "audit")]
+#[cfg_attr(docsrs, doc(cfg(feature = "audit")))]
+pub use adminx_audit as audit;

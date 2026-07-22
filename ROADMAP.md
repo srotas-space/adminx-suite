@@ -16,6 +16,9 @@ or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in)
 - **CSRF protection** — double-submit token on every built-in form (auth + resource).
 - **Rate limiting** — per-account throttling on login and MFA attempts.
 - **Fine-grained RBAC** — optional `adminx-rbac` crate: DB-backed per-(role, action, resource) permissions, editable in the panel.
+- **Audit logging** — optional `adminx-audit` crate: every create/update/delete
+  recorded with the acting admin and a per-column before/after diff, over SQL or
+  Mongo, browsable from an append-only in-panel log.
 - **Custom actions**, **CSV / JSON export**, pagination, sorting, soft-delete.
 - **Seeding + admin CLI** — `adminx create-admin` and `adminx seed` (SQL or Mongo).
 - **Dark-mode UI** (TailwindCSS + Tera).
@@ -31,7 +34,16 @@ or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in)
 
 ## 💡 Exploring
 
-- Field-level permissions and audit logging.
+- Field-level permissions.
+- **Audit: a per-record history tab** — `/{resource}/view/{id}` currently has no
+  link to that record's log; it needs a route in both web adapters and a diff
+  template. Today you filter the log by `item_type` + `item_id`.
+- **Audit: revert** — reinstating a previous version, once the FK and
+  readonly-column rules around it are settled.
+- **Audit coverage for overriding resources** — the hook sits on the `Resource`
+  trait's default CRUD, so a resource that overrides `create`/`update`/`delete`
+  records nothing. `adminx-rbac`'s `PermissionResource` overrides all three, so
+  permission edits are currently unaudited.
 - Pluggable auth providers (OAuth / SSO).
 - **Distributed rate limiting** — a shared-store backend so per-account limits hold
   across replicas (today's counters are per-process).

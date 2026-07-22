@@ -6,6 +6,7 @@ members = [
     "adminx",          # single-name facade (feature-gated re-exports)
     "adminx-core",
     "adminx-rbac",
+    "adminx-audit",
     "adminx-seaorm",
     "adminx-axum",
     "adminx-actix",
@@ -24,6 +25,7 @@ repository = "https://github.com/srotas-space/adminx"
 [workspace.dependencies]
 adminx-core = { path = "adminx-core", version = "3.0.0" }
 adminx-rbac = { path = "adminx-rbac", version = "3.0.0" }
+adminx-audit = { path = "adminx-audit", version = "3.0.0" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_urlencoded = "0.7"

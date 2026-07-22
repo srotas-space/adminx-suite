@@ -9,6 +9,7 @@
 // (adminx-seaorm, adminx-mongo) implement `Storage`.
 
 pub mod actions;
+pub mod audit;
 pub mod auth;
 pub mod authz;
 pub mod csrf;
@@ -26,6 +27,7 @@ pub mod storage;
 pub mod ui;
 
 pub use actions::{ActionFuture, ActionHandler, CustomAction};
+pub use audit::{auditor, set_auditor, AuditEntry, Auditor, Event as AuditEvent};
 pub use auth::AuthConfig;
 pub use authz::{authorizer, set_authorizer, Action, Authorizer};
 pub use error::CoreError;
@@ -45,6 +47,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Common imports for defining resources and wiring an app.
 pub mod prelude {
     pub use crate::actions::{ActionFuture, CustomAction};
+    pub use crate::audit::{set_auditor, AuditEntry, Auditor};
     pub use crate::auth::{configure as configure_auth, create_admin, AuthConfig};
     pub use crate::authz::{set_authorizer, Action, Authorizer};
     pub use crate::error::CoreError;
