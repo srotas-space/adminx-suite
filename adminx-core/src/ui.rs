@@ -50,6 +50,7 @@ lazy_static! {
             ("list.html", include_str!("templates/list.html.tera")),
             ("form.html", include_str!("templates/form.html.tera")),
             ("view.html", include_str!("templates/view.html.tera")),
+            ("history.html", include_str!("templates/history.html.tera")),
             ("login.html", include_str!("templates/login.html.tera")),
             ("mfa_setup.html", include_str!("templates/mfa_setup.html.tera")),
             ("mfa_backup.html", include_str!("templates/mfa_backup.html.tera")),

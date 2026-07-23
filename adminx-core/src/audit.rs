@@ -88,6 +88,22 @@ impl AuditEntry {
 pub trait Auditor: Send + Sync {
     async fn record(&self, entry: AuditEntry) -> Result<(), StorageError>;
 
+    /// Recorded entries for one record, newest first, capped at `limit`.
+    ///
+    /// Rows come back in whatever shape the backend stored them; the history
+    /// page reads the `event` / `whodunnit_email` / `changes` / `created_at`
+    /// keys and tolerates their absence. The default returns nothing, so a
+    /// write-only sink (shipping to syslog, say) needn't implement reading —
+    /// the history page then simply shows an empty log.
+    async fn history(
+        &self,
+        _item_type: &str,
+        _item_id: &str,
+        _limit: u64,
+    ) -> Result<Vec<Value>, StorageError> {
+        Ok(Vec::new())
+    }
+
     /// Whether a failed audit write should fail the operation that triggered it.
     ///
     /// The default is best-effort: the error is logged and the write stands, so
@@ -150,6 +166,75 @@ pub async fn emit(entry: AuditEntry) -> Option<ApiResponse> {
                 None
             }
         }
+    }
+}
+
+/// How many versions the history page shows. An audit table only grows, so the
+/// per-record view is capped rather than paginated for now.
+pub const HISTORY_LIMIT: u64 = 100;
+
+/// Entries for one record, shaped for the history template: the stored
+/// `changes` document is expanded into a per-field `[old, new]` list so the
+/// view layer doesn't have to parse JSON.
+///
+/// Returns an empty list when auditing is off, so callers can render the page
+/// unconditionally.
+pub async fn history(item_type: &str, item_id: &str) -> Vec<Value> {
+    let Some(auditor) = auditor() else {
+        return Vec::new();
+    };
+    let rows = match auditor.history(item_type, item_id, HISTORY_LIMIT).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::error!("adminx: failed to read audit history: {e}");
+            return Vec::new();
+        }
+    };
+    rows.iter().map(present).collect()
+}
+
+/// One stored row -> the shape the template renders.
+fn present(row: &Value) -> Value {
+    // `changes` is stored as a JSON string (the one representation every backend
+    // keeps identically); a backend that stored it natively works here too.
+    let changes = match row.get("changes") {
+        Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(Value::Null),
+        Some(other) => other.clone(),
+        None => Value::Null,
+    };
+
+    let mut fields = Vec::new();
+    if let Value::Object(map) = &changes {
+        for (name, pair) in map {
+            let (old, new) = match pair {
+                Value::Array(a) if a.len() == 2 => (display(&a[0]), display(&a[1])),
+                other => (String::new(), display(other)),
+            };
+            fields.push(json!({ "name": name, "old": old, "new": new }));
+        }
+    }
+
+    json!({
+        "id": row.get("id").cloned().unwrap_or(Value::Null),
+        "event": row.get("event").and_then(|v| v.as_str()).unwrap_or(""),
+        "whodunnit_email": row
+            .get("whodunnit_email")
+            .and_then(|v| v.as_str())
+            .unwrap_or("—"),
+        "created_at": row.get("created_at").and_then(|v| v.as_str()).unwrap_or(""),
+        "fields": fields,
+    })
+}
+
+/// Render a stored value for the diff table. `null` becomes an em dash so an
+/// absent value reads differently from an empty string — the distinction the
+/// diff deliberately preserves.
+fn display(v: &Value) -> String {
+    match v {
+        Value::Null => "—".to_string(),
+        Value::String(s) if s.is_empty() => "(empty)".to_string(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
     }
 }
 

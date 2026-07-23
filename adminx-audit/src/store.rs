@@ -5,7 +5,7 @@
 // MongoDB without naming either.
 
 use adminx_core::audit::{AuditEntry, Auditor};
-use adminx_core::storage::{storage, StorageError};
+use adminx_core::storage::{storage, FilterClause, FilterOp, QueryOptions, StorageError};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 
@@ -75,6 +75,35 @@ impl Auditor for StorageAuditor {
     async fn record(&self, entry: AuditEntry) -> Result<(), StorageError> {
         storage().create(TABLE, Self::row(&entry)).await?;
         Ok(())
+    }
+
+    /// Newest first, which for an append-only table is descending primary key —
+    /// stable even when two entries share a `created_at` timestamp.
+    async fn history(
+        &self,
+        item_type: &str,
+        item_id: &str,
+        limit: u64,
+    ) -> Result<Vec<Value>, StorageError> {
+        let opts = QueryOptions {
+            page: 1,
+            per_page: limit,
+            sort_by: Some("id".to_string()),
+            sort_desc: true,
+            filters: vec![
+                FilterClause {
+                    field: "item_type".into(),
+                    op: FilterOp::Eq,
+                    value: item_type.to_string(),
+                },
+                FilterClause {
+                    field: "item_id".into(),
+                    op: FilterOp::Eq,
+                    value: item_id.to_string(),
+                },
+            ],
+        };
+        Ok(storage().list(TABLE, &opts).await?.rows)
     }
 
     fn strict(&self) -> bool {

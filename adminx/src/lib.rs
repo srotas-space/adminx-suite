@@ -89,3 +89,11 @@ pub use adminx_rbac as rbac;
 #[cfg(feature = "audit")]
 #[cfg_attr(docsrs, doc(cfg(feature = "audit")))]
 pub use adminx_audit as audit;
+
+/// File attachments (`adminx::attachments::init_local(dir)`). Requires feature
+/// `attachments`. The `Attachments`/`FileField`/`UploadedFile` types come
+/// through the core re-export (`adminx::attach`); this adds the backend and the
+/// local-disk store.
+#[cfg(feature = "attachments")]
+#[cfg_attr(docsrs, doc(cfg(feature = "attachments")))]
+pub use adminx_attachments as attachments;

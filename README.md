@@ -4,7 +4,7 @@
 [![docs.rs](https://img.shields.io/docsrs/adminx)](https://docs.rs/adminx)
 [![license: MIT](https://img.shields.io/crates/l/adminx.svg)](./LICENSE)
 
-> **One `Resource` definition → a complete admin panel.** Any web framework, any database.
+**One `Resource` definition → a complete admin panel.** Any web framework, any database.
 
 A **framework-neutral admin-panel framework** for Rust. Write a resource once and
 serve it over **Actix Web** or **Axum**, backed by **PostgreSQL · MySQL · SQLite**

@@ -7,7 +7,7 @@
 
 use adminx::prelude::*;
 use adminx::rbac::Ability;
-use adminx::storage::{storage, QueryOptions};
+use adminx::core::storage::{storage, QueryOptions};
 use axum::response::Redirect;
 use axum::routing::get;
 use axum::Router;
@@ -66,7 +66,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for stmt in adminx::rbac::migrate_sql() {
         store.execute_sql(stmt).await?;
     }
+    // Audit table (adminx_audit_versions) + its indexes.
+    for stmt in adminx::audit::migrate_sql() {
+        store.execute_sql(stmt).await?;
+    }
+    // Attachment metadata table (adminx_attachments) + its index.
+    for stmt in adminx::attachments::migrate_sql() {
+        store.execute_sql(stmt).await?;
+    }
     set_storage(Box::new(store));
+
+    // --- audit: record every create/update/delete with the acting admin and a
+    // per-column before/after diff. Registered before auth so the very first
+    // mutation is captured. Best-effort by default: if the log can't be written
+    // the change still lands and the failure is logged. ---
+    adminx::audit::init(adminx::audit::AuditConfig::default());
+
+    // --- attachments: store uploaded files on local disk under ./adminx_uploads.
+    // Posts declare a "cover" image field; the widget appears on each post's
+    // detail page. Swap init_local for an object-store backend in production. ---
+    adminx::attachments::init_local(
+        std::env::var("ADMINX_UPLOAD_DIR").unwrap_or_else(|_| "adminx_uploads".to_string()),
+    );
 
     // --- auth ---
     configure_auth(AuthConfig {
@@ -105,6 +126,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     register_resource(Box::new(PostResource));
     // Roles + Permissions editors (admin-only), so grants are editable in-panel.
     adminx::rbac::register_resources();
+    // The append-only audit log viewer.
+    adminx::audit::register_resources();
 
     // --- serve ---
     let app = Router::new()

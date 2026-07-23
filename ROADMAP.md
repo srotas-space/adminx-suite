@@ -18,7 +18,12 @@ or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in)
 - **Fine-grained RBAC** — optional `adminx-rbac` crate: DB-backed per-(role, action, resource) permissions, editable in the panel.
 - **Audit logging** — optional `adminx-audit` crate: every create/update/delete
   recorded with the acting admin and a per-column before/after diff, over SQL or
-  Mongo, browsable from an append-only in-panel log.
+  Mongo, browsable from an append-only in-panel log and a per-record **History**
+  page linked from every detail view.
+- **File attachments** — optional `adminx-attachments` crate: attach files to
+  any resource (`file_fields()`), stored on local disk, metadata over SQL or
+  Mongo, with attach/serve/detach routes and an upload widget on the detail page.
+  Replaces on re-upload and purges on record delete.
 - **Custom actions**, **CSV / JSON export**, pagination, sorting, soft-delete.
 - **Seeding + admin CLI** — `adminx create-admin` and `adminx seed` (SQL or Mongo).
 - **Dark-mode UI** (TailwindCSS + Tera).
@@ -35,15 +40,14 @@ or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in)
 ## 💡 Exploring
 
 - Field-level permissions.
-- **Audit: a per-record history tab** — `/{resource}/view/{id}` currently has no
-  link to that record's log; it needs a route in both web adapters and a diff
-  template. Today you filter the log by `item_type` + `item_id`.
+- **Attachments: S3 / object-store backend** — a production `BlobStore` beyond
+  local disk (today's MVP is local-only).
+- **Attachments: Actix adapter** — the upload/serve/detach routes exist only in
+  adminx-axum so far.
+- **Attachments: image variants** — lazy thumbnails/resizes and signed public
+  URLs (today files are served auth-gated, full-size).
 - **Audit: revert** — reinstating a previous version, once the FK and
   readonly-column rules around it are settled.
-- **Audit coverage for overriding resources** — the hook sits on the `Resource`
-  trait's default CRUD, so a resource that overrides `create`/`update`/`delete`
-  records nothing. `adminx-rbac`'s `PermissionResource` overrides all three, so
-  permission edits are currently unaudited.
 - Pluggable auth providers (OAuth / SSO).
 - **Distributed rate limiting** — a shared-store backend so per-account limits hold
   across replicas (today's counters are per-process).

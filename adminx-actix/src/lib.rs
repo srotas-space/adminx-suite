@@ -145,6 +145,13 @@ fn resource_routes(resource: Box<dyn Resource>, mount: &'static str) -> Scope {
             async move { into_response(r.view_page(&make_ctx(&req, mount), &path.into_inner()).await) }
         })
     });
+    scope = scope.route("/history/{id}", {
+        let r = r.clone();
+        web::get().to(move |req: HttpRequest, path: web::Path<String>| {
+            let r = r.clone();
+            async move { into_response(r.history_page(&make_ctx(&req, mount), &path.into_inner()).await) }
+        })
+    });
     scope = scope.route("/edit/{id}", {
         let r = r.clone();
         web::get().to(move |req: HttpRequest, path: web::Path<String>| {

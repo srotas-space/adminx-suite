@@ -13,14 +13,11 @@
 // (any resource) and `"manage"` (any action) — those are not rejected here; they
 // are how an admin grants broad access from the panel.
 
-use adminx_core::authz::Action;
-use adminx_core::error::CoreError;
 use adminx_core::request::ReqCtx;
 use adminx_core::resource::Resource;
 use adminx_core::response::ApiResponse;
-use adminx_core::storage::storage;
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 /// Refresh the authorizer cache after a permission write; log but don't fail the
 /// request if the reload itself errors (the write already succeeded).
@@ -55,64 +52,34 @@ impl Resource for PermissionResource {
         "Permissions"
     }
 
-    // create / update / delete mirror the trait defaults, then reload the cache
-    // on success. (A default trait method can't be called from an override in
-    // Rust, so the small bodies are reproduced.) The form handlers delegate to
+    // create / update / delete delegate to the shared default bodies, then
+    // reload the cache on success. Delegating rather than copying is what keeps
+    // permission edits in the audit log — a hand-copied body would silently miss
+    // any invariant the default gains later. The form handlers route through
     // these, so both the API and the panel UI trigger a reload.
 
     async fn create(&self, ctx: &ReqCtx, body: Value) -> ApiResponse {
-        if !self.authorize(ctx, Action::Create) {
-            return CoreError::Unauthorized.into();
+        let resp = adminx_core::crud::create(self, ctx, body).await;
+        if resp.status < 300 {
+            reload_cache().await;
         }
-        let data = match self.filter_writable(body) {
-            Ok(d) => d,
-            Err(resp) => return resp,
-        };
-        match storage().create(self.table_name(), data).await {
-            Ok(_) => {
-                reload_cache().await;
-                ApiResponse::created(json!({ "success": true, "message": "Permission created" }))
-            }
-            Err(e) => CoreError::from(e).into(),
-        }
+        resp
     }
 
     async fn update(&self, ctx: &ReqCtx, id: &str, body: Value) -> ApiResponse {
-        if !self.authorize(ctx, Action::Update) {
-            return CoreError::Unauthorized.into();
+        let resp = adminx_core::crud::update(self, ctx, id, body).await;
+        if resp.status < 300 {
+            reload_cache().await;
         }
-        let data = match self.filter_writable(body) {
-            Ok(d) => d,
-            Err(resp) => return resp,
-        };
-        match storage()
-            .update(self.table_name(), self.primary_key(), id, data)
-            .await
-        {
-            Ok(n) if n > 0 => {
-                reload_cache().await;
-                ApiResponse::ok(json!({ "success": true, "message": "Permission updated", "modified_count": n }))
-            }
-            Ok(_) => CoreError::NotFound.into(),
-            Err(e) => CoreError::from(e).into(),
-        }
+        resp
     }
 
     async fn delete(&self, ctx: &ReqCtx, id: &str) -> ApiResponse {
-        if !self.authorize(ctx, Action::Delete) {
-            return CoreError::Unauthorized.into();
+        let resp = adminx_core::crud::delete(self, ctx, id).await;
+        if resp.status < 300 {
+            reload_cache().await;
         }
-        match storage()
-            .delete(self.table_name(), self.primary_key(), id, false)
-            .await
-        {
-            Ok(n) if n > 0 => {
-                reload_cache().await;
-                ApiResponse::ok(json!({ "success": true, "message": "Permission deleted", "affected": n }))
-            }
-            Ok(_) => CoreError::NotFound.into(),
-            Err(e) => CoreError::from(e).into(),
-        }
+        resp
     }
 }
 

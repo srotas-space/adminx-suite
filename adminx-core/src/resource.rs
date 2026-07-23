@@ -5,15 +5,15 @@
 // implementation serves Actix, Axum, or any future adapter, over SQL or Mongo.
 
 use crate::actions::CustomAction;
-use crate::audit;
 use crate::authz::Action;
+use crate::crud;
 use crate::error::CoreError;
 use crate::export::{rows_to_csv, EXPORT_CAP};
 use crate::filters::parse_query;
 use crate::menu::{MenuAction, MenuItem};
 use crate::request::ReqCtx;
 use crate::response::{ApiBody, ApiResponse};
-use crate::storage::{storage, CreateOutcome, QueryOptions};
+use crate::storage::{storage, QueryOptions};
 use crate::ui;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
@@ -76,6 +76,15 @@ pub trait Resource: Send + Sync {
         Vec::new()
     }
 
+    /// File attachments this resource accepts. Empty (the default) means no
+    /// upload widgets are shown. Each field renders an `<input type=file>` on the
+    /// detail page, backed by the attach/serve/detach routes. Requires an
+    /// attachment backend (`adminx-storage`) to be registered; without one the
+    /// widgets are hidden.
+    fn file_fields(&self) -> Vec<crate::attach::FileField> {
+        Vec::new()
+    }
+
     // ===== DEFAULT CRUD =====
 
     async fn list(&self, ctx: &ReqCtx) -> ApiResponse {
@@ -105,138 +114,21 @@ pub trait Resource: Send + Sync {
         }
     }
 
+    /// Create. The body lives in [`crud::create`](crate::crud::create) so an
+    /// overriding impl can delegate to it and keep the audit recording; see that
+    /// module for why.
     async fn create(&self, ctx: &ReqCtx, body: Value) -> ApiResponse {
-        if !self.authorize(ctx, Action::Create) {
-            return CoreError::Unauthorized.into();
-        }
-        let data = match self.filter_writable(body) {
-            Ok(d) => d,
-            Err(resp) => return resp,
-        };
-        // Only pay for the copy when something is listening.
-        let snapshot = audit::is_enabled().then(|| data.clone());
-        match storage().create(self.table_name(), data).await {
-            Ok(CreateOutcome { last_insert_id }) => {
-                if let Some(written) = snapshot {
-                    let entry = audit::AuditEntry::new(
-                        ctx,
-                        self.base_path(),
-                        last_insert_id.clone().unwrap_or_default(),
-                        audit::Event::Create,
-                        audit::diff(None, &written),
-                    );
-                    if let Some(reject) = audit::emit(entry).await {
-                        return reject;
-                    }
-                }
-                ApiResponse::created(json!({
-                    "success": true,
-                    "message": format!("{} created successfully", self.resource_name()),
-                    "last_insert_id": last_insert_id,
-                }))
-            }
-            Err(e) => CoreError::from(e).into(),
-        }
+        crud::create(self, ctx, body).await
     }
 
+    /// Update. Body in [`crud::update`](crate::crud::update).
     async fn update(&self, ctx: &ReqCtx, id: &str, body: Value) -> ApiResponse {
-        if !self.authorize(ctx, Action::Update) {
-            return CoreError::Unauthorized.into();
-        }
-        let data = match self.filter_writable(body) {
-            Ok(d) => d,
-            Err(resp) => return resp,
-        };
-        // The row as it stands, read only when auditing is on — this is the
-        // extra query, and an unaudited app never issues it. A read failure
-        // degrades the diff to "everything is new" rather than blocking the write.
-        let (before, snapshot) = if audit::is_enabled() {
-            let before = storage()
-                .get(self.table_name(), self.primary_key(), id)
-                .await
-                .unwrap_or(None);
-            (before, Some(data.clone()))
-        } else {
-            (None, None)
-        };
-
-        match storage()
-            .update(self.table_name(), self.primary_key(), id, data)
-            .await
-        {
-            Ok(n) if n > 0 => {
-                if let Some(written) = snapshot {
-                    let changes = audit::diff(before.as_ref(), &written);
-                    // A save that changed nothing is noise, not history.
-                    if !changes.is_empty() {
-                        let entry = audit::AuditEntry::new(
-                            ctx,
-                            self.base_path(),
-                            id,
-                            audit::Event::Update,
-                            changes,
-                        );
-                        if let Some(reject) = audit::emit(entry).await {
-                            return reject;
-                        }
-                    }
-                }
-                ApiResponse::ok(json!({
-                    "success": true,
-                    "message": format!("{} updated successfully", self.resource_name()),
-                    "modified_count": n,
-                }))
-            }
-            Ok(_) => CoreError::NotFound.into(),
-            Err(e) => CoreError::from(e).into(),
-        }
+        crud::update(self, ctx, id, body).await
     }
 
+    /// Delete. Body in [`crud::delete`](crate::crud::delete).
     async fn delete(&self, ctx: &ReqCtx, id: &str) -> ApiResponse {
-        if !self.authorize(ctx, Action::Delete) {
-            return CoreError::Unauthorized.into();
-        }
-        let soft = self.soft_delete();
-
-        // Capture the record before it goes: for a hard delete this is the only
-        // surviving copy, which is the whole point of auditing a destroy.
-        let before = if audit::is_enabled() {
-            storage()
-                .get(self.table_name(), self.primary_key(), id)
-                .await
-                .unwrap_or(None)
-        } else {
-            None
-        };
-
-        match storage()
-            .delete(self.table_name(), self.primary_key(), id, soft)
-            .await
-        {
-            Ok(n) if n > 0 => {
-                if audit::is_enabled() {
-                    let changes = before.as_ref().map(audit::diff_removed).unwrap_or_default();
-                    let entry = audit::AuditEntry::new(
-                        ctx,
-                        self.base_path(),
-                        id,
-                        audit::Event::Delete,
-                        changes,
-                    );
-                    if let Some(reject) = audit::emit(entry).await {
-                        return reject;
-                    }
-                }
-                ApiResponse::ok(json!({
-                    "success": true,
-                    "message": format!("{} deleted successfully", self.resource_name()),
-                    "soft_delete": soft,
-                    "affected": n,
-                }))
-            }
-            Ok(_) => CoreError::NotFound.into(),
-            Err(e) => CoreError::from(e).into(),
-        }
+        crud::delete(self, ctx, id).await
     }
 
     // ===== HTML UI PAGES (served identically by every web adapter) =====
@@ -348,8 +240,150 @@ pub trait Resource: Send + Sync {
         c.insert("headers", &headers);
         c.insert("record", &record);
         c.insert("actions", &actions);
+        // The History link is pointless without a log behind it.
+        c.insert("audit_enabled", &crate::audit::is_enabled());
+
+        // File fields: render an upload widget per declared field, pre-filled
+        // with whatever is already attached. Only when a backend is registered —
+        // otherwise the widgets would post to routes that can't store anything.
+        let file_fields = self.file_fields();
+        let show_files = crate::attach::is_enabled() && !file_fields.is_empty();
+        if show_files {
+            let attached = crate::attach::list(self.base_path(), id).await;
+            let widgets: Vec<Value> = file_fields
+                .iter()
+                .map(|f| {
+                    let current = attached.iter().find(|a| a.field == f.name);
+                    json!({
+                        "name": f.name,
+                        "label": f.label,
+                        "accept": f.accept,
+                        "filename": current.map(|a| a.filename.clone()),
+                        "byte_size": current.map(|a| a.byte_size),
+                        "content_type": current.map(|a| a.content_type.clone()),
+                    })
+                })
+                .collect();
+            c.insert("file_fields", &widgets);
+        }
+        c.insert("show_files", &show_files);
+
         // The detail page renders a POST form per custom action.
         ui::render_with_csrf(ctx, c, "view.html")
+    }
+
+    /// Store an uploaded file against this record under `field`. Called by the
+    /// web adapter after it parses the multipart body; redirects back to the
+    /// detail page on success. Gated on `Update` — attaching a file changes the
+    /// record.
+    async fn attach_file(
+        &self,
+        ctx: &ReqCtx,
+        id: &str,
+        field: &str,
+        csrf: Option<String>,
+        file: crate::attach::UploadedFile,
+    ) -> ApiResponse {
+        if !self.authorize(ctx, Action::Update) {
+            return crate::auth::login_redirect(ctx);
+        }
+        if let Some(reject) = csrf_guard(ctx, csrf) {
+            return reject;
+        }
+        // Only fields the resource actually declared are attachable, so the
+        // endpoint can't be used to write arbitrary keys.
+        if !self.file_fields().iter().any(|f| f.name == field) {
+            return CoreError::NotFound.into();
+        }
+        match crate::attach::store(self.base_path(), id, field, file).await {
+            Ok(_) => ApiResponse::redirect(format!(
+                "{}/{}/view/{}",
+                ctx.mount,
+                self.base_path(),
+                id
+            )),
+            Err(resp) => resp,
+        }
+    }
+
+    /// Stream a stored attachment back. Gated on `Read` — seeing the file is a
+    /// read of the record it belongs to. Returns the bytes with the stored
+    /// content type and a download-friendly filename.
+    async fn serve_file(&self, ctx: &ReqCtx, id: &str, field: &str) -> ApiResponse {
+        if !self.authorize(ctx, Action::Read) {
+            return crate::auth::login_redirect(ctx);
+        }
+        let backend = match crate::attach::attachments() {
+            Some(b) => b,
+            None => return CoreError::NotFound.into(),
+        };
+        let meta = match backend.get(self.base_path(), id, field).await {
+            Ok(Some(m)) => m,
+            Ok(None) => return CoreError::NotFound.into(),
+            Err(e) => return CoreError::from(e).into(),
+        };
+        let bytes = match backend.read(&meta.storage_key).await {
+            Ok(b) => b,
+            Err(e) => return CoreError::from(e).into(),
+        };
+        ApiResponse::new(
+            200,
+            crate::response::ApiBody::Bytes {
+                content_type: meta.content_type,
+                data: bytes,
+            },
+        )
+        // `inline` so an image previews in-browser; the filename is used if the
+        // user chooses to save it.
+        .with_header(
+            "Content-Disposition",
+            format!("inline; filename=\"{}\"", sanitize_filename(&meta.filename)),
+        )
+    }
+
+    /// Remove one field's attachment. Gated on `Update`; redirects back to the
+    /// detail page.
+    async fn detach_file(
+        &self,
+        ctx: &ReqCtx,
+        id: &str,
+        field: &str,
+        csrf: Option<String>,
+    ) -> ApiResponse {
+        if !self.authorize(ctx, Action::Update) {
+            return crate::auth::login_redirect(ctx);
+        }
+        if let Some(reject) = csrf_guard(ctx, csrf) {
+            return reject;
+        }
+        if let Some(backend) = crate::attach::attachments() {
+            if let Err(e) = backend.delete(self.base_path(), id, field).await {
+                return CoreError::from(e).into();
+            }
+        }
+        ApiResponse::redirect(format!("{}/{}/view/{}", ctx.mount, self.base_path(), id))
+    }
+
+    /// The recorded history of one record. Reads through the audit seam, so with
+    /// no auditor registered it renders an empty log rather than 404 — the route
+    /// exists either way and the page explains itself.
+    async fn history_page(&self, ctx: &ReqCtx, id: &str) -> ApiResponse {
+        // Gated on Read: seeing what a record used to be is a read of that
+        // record, so anyone who may view it may see its history.
+        if !self.authorize(ctx, Action::Read) {
+            return crate::auth::login_redirect(ctx);
+        }
+        let versions = crate::audit::history(self.base_path(), id).await;
+
+        let mut c = ui::base_context(ctx, self.resource_name());
+        c.insert("resource_name", self.resource_name());
+        c.insert("base_path", self.base_path());
+        c.insert("item_id", &id);
+        c.insert("versions", &versions);
+        c.insert("audit_enabled", &crate::audit::is_enabled());
+        c.insert("limit", &crate::audit::HISTORY_LIMIT);
+        // No form on this page, so no CSRF token is needed.
+        ui::render("history.html", &c)
     }
 
     /// Handle a submitted create form; redirects to the list on success.
@@ -568,5 +602,38 @@ fn csrf_guard(ctx: &ReqCtx, submitted: Option<String>) -> Option<ApiResponse> {
              not be verified. Please reload the page and try again.</p>"
                 .to_string(),
         ))
+    }
+}
+
+/// Strip path separators and control characters from an uploaded filename before
+/// it goes into a `Content-Disposition` header, so a crafted name can't inject a
+/// header or imply a path. Keeps a plain basename.
+fn sanitize_filename(name: &str) -> String {
+    name.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(name)
+        .chars()
+        .filter(|c| !c.is_control() && *c != '"')
+        .take(255)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_filename;
+
+    #[test]
+    fn filename_is_reduced_to_a_safe_basename() {
+        assert_eq!(sanitize_filename("../../etc/passwd"), "passwd");
+        assert_eq!(sanitize_filename(r"C:\Windows\evil.exe"), "evil.exe");
+        assert_eq!(sanitize_filename("photo.png"), "photo.png");
+    }
+
+    #[test]
+    fn header_breaking_characters_are_dropped() {
+        assert_eq!(
+            sanitize_filename("a\"b\r\nContent-Length: 0.png"),
+            "abContent-Length: 0.png"
+        );
     }
 }

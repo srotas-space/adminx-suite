@@ -4,7 +4,7 @@
 // action ("publish") that flips a column and redirects back to the record.
 
 use adminx::prelude::*;
-use adminx::storage::storage;
+use adminx::core::storage::storage;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
@@ -39,6 +39,12 @@ impl Resource for PostResource {
     }
     fn menu_group(&self) -> Option<&'static str> {
         Some("Content")
+    }
+    /// A cover image, attached from the post's detail page. Requires the
+    /// `adminx-storage` backend (wired up in `main`); without it the widget is
+    /// simply hidden.
+    fn file_fields(&self) -> Vec<adminx::attach::FileField> {
+        vec![adminx::attach::FileField::new("cover", "Cover image").images()]
     }
     fn permit_keys(&self) -> Vec<&'static str> {
         vec!["title", "body", "published"]

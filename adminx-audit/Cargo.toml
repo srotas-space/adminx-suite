@@ -7,6 +7,11 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+documentation = "https://docs.rs/adminx-audit"
+homepage = "https://github.com/srotas-space/adminx"
+readme = "README.md"
+keywords = ["admin", "audit", "logging", "actix", "axum"]
+categories = ["web-programming", "database"]
 
 [dependencies]
 adminx-core.workspace = true

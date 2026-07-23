@@ -24,10 +24,11 @@
 //
 // The hook lives on the `Resource` trait's default `create` / `update` /
 // `delete`, because only that layer holds the `ReqCtx` that identifies the
-// actor. **A resource that overrides those methods records nothing** unless it
-// emits its own entry — see [`adminx_core::audit::emit`]. Within the suite,
-// `adminx-rbac`'s `PermissionResource` overrides all three, so permission edits
-// are not currently captured.
+// actor. A resource that *extends* the defaults keeps its recording as long as
+// it delegates to `adminx_core::crud::{create, update, delete}` rather than
+// copying the body — `adminx-rbac`'s `PermissionResource` does exactly that. A
+// resource that replaces them outright records nothing unless it emits its own
+// entry; see [`adminx_core::audit::emit`].
 //
 // Writes that bypass adminx entirely (a migration, psql, another service) are
 // invisible to this crate by construction. If you need those too, the answer is

@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use adminx_core::attach::UploadedFile;
 use adminx_core::auth;
 use adminx_core::csrf;
 use adminx_core::registry::all_resources;
@@ -18,7 +19,7 @@ use adminx_core::storage::storage;
 use adminx_core::ui;
 
 use axum::body::Body;
-use axum::extract::{Form, Path, RawQuery};
+use axum::extract::{Form, Multipart, Path, RawQuery};
 use axum::http::{header::COOKIE, HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -160,6 +161,13 @@ fn resource_router(resource: Box<dyn Resource>, mount: &'static str) -> Router {
             async move { into_response(r.view_page(&make_ctx(&headers, "", mount), &id).await) }
         }
     });
+    let history = get({
+        let r = r.clone();
+        move |headers: HeaderMap, Path(id): Path<String>| {
+            let r = r.clone();
+            async move { into_response(r.history_page(&make_ctx(&headers, "", mount), &id).await) }
+        }
+    });
     let edit = get({
         let r = r.clone();
         move |headers: HeaderMap, Path(id): Path<String>| {
@@ -203,15 +211,83 @@ fn resource_router(resource: Box<dyn Resource>, mount: &'static str) -> Router {
         }
     });
 
+    // File attachments: multipart in, raw bytes out. The `_csrf` field travels
+    // as a text part of the same multipart body alongside the file.
+    let attach = post({
+        let r = r.clone();
+        move |headers: HeaderMap, Path((id, field)): Path<(String, String)>, mut multipart: Multipart| {
+            let r = r.clone();
+            async move {
+                let mut csrf = None;
+                let mut file = None;
+                while let Ok(Some(part)) = multipart.next_field().await {
+                    match part.name() {
+                        Some(csrf::FIELD_NAME) => {
+                            csrf = part.text().await.ok();
+                        }
+                        Some("file") => {
+                            let filename =
+                                part.file_name().unwrap_or("upload").to_string();
+                            let content_type = part
+                                .content_type()
+                                .unwrap_or("application/octet-stream")
+                                .to_string();
+                            if let Ok(bytes) = part.bytes().await {
+                                file = Some(UploadedFile {
+                                    filename,
+                                    content_type,
+                                    bytes: bytes.to_vec(),
+                                });
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let ctx = make_ctx(&headers, "", mount);
+                match file {
+                    Some(file) => {
+                        into_response(r.attach_file(&ctx, &id, &field, csrf, file).await)
+                    }
+                    None => into_response(
+                        adminx_core::CoreError::BadRequest("no file in upload".into()).into(),
+                    ),
+                }
+            }
+        }
+    });
+    let serve = get({
+        let r = r.clone();
+        move |headers: HeaderMap, Path((id, field)): Path<(String, String)>| {
+            let r = r.clone();
+            async move {
+                into_response(r.serve_file(&make_ctx(&headers, "", mount), &id, &field).await)
+            }
+        }
+    });
+    let detach = post({
+        let r = r.clone();
+        move |headers: HeaderMap, Path((id, field)): Path<(String, String)>, Form(mut form): Form<HashMap<String, String>>| {
+            let r = r.clone();
+            let csrf = form.remove(csrf::FIELD_NAME);
+            async move {
+                into_response(r.detach_file(&make_ctx(&headers, "", mount), &id, &field, csrf).await)
+            }
+        }
+    });
+
     let ui_routes = Router::new()
         .route("/list", list)
         .route("/new", new)
         .route("/view/{id}", view)
+        .route("/history/{id}", history)
         .route("/edit/{id}", edit)
         .route("/create", create)
         .route("/update/{id}", update)
         .route("/{id}/delete", delete)
-        .route("/{id}/action/{name}", action);
+        .route("/{id}/action/{name}", action)
+        .route("/{id}/attach/{field}", attach)
+        .route("/{id}/blob/{field}", serve)
+        .route("/{id}/detach/{field}", detach);
 
     api.merge(ui_routes)
 }

@@ -1,9 +1,11 @@
+<div align="center">
+<img src="https://srotasspace.s3.ap-south-1.amazonaws.com/srotas.svg" alt="QRush" width="100" />
+
 # adminx
 
 [![crates.io](https://img.shields.io/crates/v/adminx.svg)](https://crates.io/crates/adminx)
 [![docs.rs](https://img.shields.io/docsrs/adminx)](https://docs.rs/adminx)
 [![license: MIT](https://img.shields.io/crates/l/adminx.svg)](./LICENSE)
-![Adminx](https://srotasspace.s3.ap-south-1.amazonaws.com/srotas.svg)
 
 
 
