@@ -1,22 +1,35 @@
 // adminx-demo/src/main.rs
 //
-// A complete, runnable adminx app: Axum web framework + SeaORM/SQLite storage
-// (zero external DB to install), cookie auth, and one resource (Posts) with a
-// custom action. Everything is created and seeded on first run, so a fresh EC2
-// box only needs: `JWT_SECRET=... cargo run -p adminx-demo`.
+// A complete, runnable adminx app demonstrating every framework/backend combo:
+// {Actix | Axum} x {SeaORM/SQLite | MongoDB}, cookie auth, RBAC, audit logging
+// and file attachments on a Posts resource. The framework and backend are chosen
+// at build time by Cargo feature; everything else is identical across all four.
+//
+//   cargo run -p adminx-demo                                     # axum + seaorm
+//   cargo run -p adminx-demo --no-default-features -F actix,seaorm
+//   cargo run -p adminx-demo --no-default-features -F axum,mongo
+//   cargo run -p adminx-demo --no-default-features -F actix,mongo
 
+// Exactly one framework and one backend must be selected.
+#[cfg(not(any(feature = "axum", feature = "actix")))]
+compile_error!("select a web framework: enable feature `axum` or `actix`");
+#[cfg(all(feature = "axum", feature = "actix"))]
+compile_error!("enable only one web framework: `axum` or `actix`, not both");
+#[cfg(not(any(feature = "seaorm", feature = "mongo")))]
+compile_error!("select a storage backend: enable feature `seaorm` or `mongo`");
+#[cfg(all(feature = "seaorm", feature = "mongo"))]
+compile_error!("enable only one storage backend: `seaorm` or `mongo`, not both");
+
+use adminx::core::storage::{storage, QueryOptions};
 use adminx::prelude::*;
 use adminx::rbac::Ability;
-use adminx::core::storage::{storage, QueryOptions};
-use axum::response::Redirect;
-use axum::routing::get;
-use axum::Router;
 use serde_json::{json, Map};
 use std::env;
 
 mod resources;
 use resources::PostResource;
 
+#[cfg(feature = "seaorm")]
 const SCHEMA_USERS: &str = "CREATE TABLE IF NOT EXISTS adminx_users (\
     id INTEGER PRIMARY KEY AUTOINCREMENT, \
     email TEXT NOT NULL UNIQUE, \
@@ -26,6 +39,7 @@ const SCHEMA_USERS: &str = "CREATE TABLE IF NOT EXISTS adminx_users (\
     mfa_secret TEXT, \
     mfa_backup_codes TEXT)";
 
+#[cfg(feature = "seaorm")]
 const SCHEMA_POSTS: &str = "CREATE TABLE IF NOT EXISTS posts (\
     id INTEGER PRIMARY KEY AUTOINCREMENT, \
     title TEXT NOT NULL, \
@@ -42,6 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     // --- configuration (all overridable via env) ---
+    #[cfg(feature = "seaorm")]
     let database_url =
         env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite://adminx_demo.db?mode=rwc".to_string());
     let jwt_secret = env::var("JWT_SECRET").unwrap_or_else(|_| {
@@ -58,23 +73,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(false);
 
     // --- storage + schema ---
-    let store = adminx::seaorm::connect(&database_url).await?;
-    store.execute_sql(SCHEMA_USERS).await?;
-    store.execute_sql(SCHEMA_POSTS).await?;
-    // RBAC tables (adminx_roles, adminx_permissions). `migrate_sql()` is
-    // SQLite-flavoured, matching this demo's backend.
-    for stmt in adminx::rbac::migrate_sql() {
-        store.execute_sql(stmt).await?;
+    // SeaORM (SQL) needs DDL up front; Mongo creates collections on first write,
+    // so the same app just skips the migrations. This is the only backend-shaped
+    // branch in the whole program.
+    #[cfg(feature = "seaorm")]
+    {
+        let store = adminx::seaorm::connect(&database_url).await?;
+        store.execute_sql(SCHEMA_USERS).await?;
+        store.execute_sql(SCHEMA_POSTS).await?;
+        // SQLite-flavoured DDL for the optional-feature tables.
+        for stmt in adminx::rbac::migrate_sql() {
+            store.execute_sql(stmt).await?;
+        }
+        for stmt in adminx::audit::migrate_sql() {
+            store.execute_sql(stmt).await?;
+        }
+        for stmt in adminx::attachments::migrate_sql() {
+            store.execute_sql(stmt).await?;
+        }
+        set_storage(Box::new(store));
     }
-    // Audit table (adminx_audit_versions) + its indexes.
-    for stmt in adminx::audit::migrate_sql() {
-        store.execute_sql(stmt).await?;
+    #[cfg(feature = "mongo")]
+    {
+        // e.g. mongodb://127.0.0.1:27017 ; collections auto-create.
+        let mongo_uri =
+            env::var("MONGODB_URI").unwrap_or_else(|_| "mongodb://127.0.0.1:27017".to_string());
+        let db_name = env::var("MONGODB_DB").unwrap_or_else(|_| "adminx_demo".to_string());
+        adminx::mongo::init(&mongo_uri, &db_name).await?;
+        tracing::info!("connected to MongoDB {mongo_uri} / {db_name}");
     }
-    // Attachment metadata table (adminx_attachments) + its index.
-    for stmt in adminx::attachments::migrate_sql() {
-        store.execute_sql(stmt).await?;
-    }
-    set_storage(Box::new(store));
 
     // --- audit: record every create/update/delete with the acting admin and a
     // per-column before/after diff. Registered before auth so the very first
@@ -84,7 +111,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // --- attachments: store uploaded files on local disk under ./adminx_uploads.
     // Posts declare a "cover" image field; the widget appears on each post's
-    // detail page. Swap init_local for an object-store backend in production. ---
+    // detail page.
+    //
+    // For cloud storage, swap this one line for a backend from `adminx-cloud`
+    // (nothing else changes — the routes, widget and lifecycle are identical):
+    //     adminx::attachments::init(adminx_cloud::s3_from_env("my-bucket")?);
+    //     adminx::attachments::init(adminx_cloud::gcs_from_env("my-bucket")?);
+    //     adminx::attachments::init(adminx_cloud::azure_from_env("my-container")?);
     adminx::attachments::init_local(
         std::env::var("ADMINX_UPLOAD_DIR").unwrap_or_else(|_| "adminx_uploads".to_string()),
     );
@@ -130,17 +163,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     adminx::audit::register_resources();
 
     // --- serve ---
-    let app = Router::new()
-        .route("/", get(|| async { Redirect::to("/adminx") }))
-        .nest("/adminx", adminx::axum::router());
-
+    // The only framework-shaped branch. The resources, auth, RBAC, audit and
+    // attachments above are all identical regardless of which one runs.
     let addr = format!("0.0.0.0:{port}");
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("▶ adminx demo listening on http://{addr}/adminx");
     tracing::info!("  admin  (full access):  {admin_email} / {admin_password}");
     tracing::info!("  editor (no delete):    editor@demo.io / editorpassword");
     tracing::info!("  viewer (read-only):    viewer@demo.io / viewerpassword");
-    axum::serve(listener, app).await?;
+
+    #[cfg(feature = "axum")]
+    {
+        use axum::response::Redirect;
+        use axum::routing::get;
+        use axum::Router;
+        let app = Router::new()
+            .route("/", get(|| async { Redirect::to("/adminx") }))
+            .nest("/adminx", adminx::axum::router());
+        let listener = tokio::net::TcpListener::bind(&addr).await?;
+        axum::serve(listener, app).await?;
+    }
+    #[cfg(feature = "actix")]
+    {
+        use actix_web::{web, App, HttpResponse, HttpServer};
+        HttpServer::new(|| {
+            App::new()
+                .route(
+                    "/",
+                    web::get().to(|| async {
+                        HttpResponse::Found()
+                            .append_header(("Location", "/adminx"))
+                            .finish()
+                    }),
+                )
+                .service(adminx::actix::scope())
+        })
+        .bind(&addr)?
+        .run()
+        .await?;
+    }
     Ok(())
 }
 

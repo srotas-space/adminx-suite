@@ -1,6 +1,6 @@
 [package]
 name = "adminx-demo"
-description = "Runnable demo of the adminx-suite: Axum + SeaORM (SQLite), auth, a Posts resource with a custom action. Deployable on a single EC2 instance."
+description = "Runnable demo of the adminx-suite: Actix or Axum, SeaORM (SQLite) or MongoDB, with auth, RBAC, audit logging and file attachments on a Posts resource."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,13 +13,29 @@ publish = false
 name = "adminx-demo"
 path = "src/main.rs"
 
+[features]
+# Pick one web framework and one storage backend. The default is the original
+# Axum + SeaORM/SQLite combo (zero external services to run).
+#   cargo run -p adminx-demo                                     # axum + seaorm
+#   cargo run -p adminx-demo --no-default-features -F actix,seaorm
+#   cargo run -p adminx-demo --no-default-features -F axum,mongo
+#   cargo run -p adminx-demo --no-default-features -F actix,mongo
+default = ["axum", "seaorm"]
+axum = ["adminx/axum", "dep:axum"]
+actix = ["adminx/actix", "dep:actix-web"]
+seaorm = ["adminx/seaorm"]
+mongo = ["adminx/mongo"]
+
 [dependencies]
-# Single-name facade — one dep pulls core + the axum and seaorm adapters, plus
-# the optional DB-backed RBAC crate (`rbac` feature).
-adminx = { path = "../adminx", features = ["axum", "seaorm", "rbac", "audit", "attachments"] }
+# The optional-but-always-on capabilities (rbac/audit/attachments) come through
+# regardless of framework/backend; the framework and backend adapters are
+# selected by the features above.
+adminx = { path = "../adminx", default-features = false, features = ["rbac", "audit", "attachments"] }
 async-trait = { workspace = true }
-axum = "0.8"
 tokio = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+axum = { version = "0.8", optional = true }
+actix-web = { version = "4", optional = true }

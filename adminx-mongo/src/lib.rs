@@ -4,9 +4,11 @@
 // the SeaORM backend does, so a resource written once runs unchanged on SQL or
 // Mongo — the only difference is which `init` the app calls at startup.
 //
-// Note: Mongo's primary key is `_id`. A resource backed by Mongo should set
-// `fn primary_key(&self) -> &'static str { "_id" }` so the UI builds correct
-// links; this backend also maps the default `"id"` onto `_id` transparently.
+// Note: Mongo's primary key is `_id`. This backend maps the default `"id"` onto
+// `_id` on both the query side (`id_filter`) and the read side (`doc_to_json`
+// exposes `_id` as `id`), so a resource written for SQL runs unchanged on Mongo
+// — no `primary_key()` override needed. Setting `primary_key() = "_id"`
+// explicitly also works.
 
 mod convert;
 

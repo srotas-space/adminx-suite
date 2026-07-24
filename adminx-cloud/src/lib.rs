@@ -26,7 +26,9 @@
 use adminx_attachments::BlobStore;
 use adminx_core::storage::StorageError;
 use async_trait::async_trait;
-use object_store::{path::Path as ObjPath, ObjectStore, PutPayload};
+// The convenience `put`/`get`/`delete` live on `ObjectStoreExt` in 0.14; the
+// base `ObjectStore` trait only exposes the `_opts` forms.
+use object_store::{path::Path as ObjPath, ObjectStore, ObjectStoreExt, PutPayload};
 use std::sync::Arc;
 
 /// A [`BlobStore`] backed by any [`object_store::ObjectStore`] — S3, GCS, Azure,

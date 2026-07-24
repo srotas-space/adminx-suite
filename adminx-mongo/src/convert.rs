@@ -34,6 +34,17 @@ pub fn doc_to_json(d: Document) -> Value {
     for (k, v) in d {
         map.insert(k, bson_to_json(v));
     }
+    // Expose `_id` also as `id`, so a resource using the default
+    // `primary_key() = "id"` renders correct links and ids on Mongo without any
+    // Mongo-specific code — upholding adminx's "same resource code over SQL or
+    // Mongo" promise. `id_filter` already maps the query side (`id` -> `_id`);
+    // this mirrors it on the read side. A resource that explicitly uses `_id`
+    // still works — the extra `id` key is harmless.
+    if !map.contains_key("id") {
+        if let Some(oid) = map.get("_id").cloned() {
+            map.insert("id".to_string(), oid);
+        }
+    }
     Value::Object(map)
 }
 
@@ -80,6 +91,30 @@ mod tests {
         assert_eq!(json["_id"], Value::String("507f1f77bcf86cd799439011".into()));
         assert_eq!(json["name"], Value::String("Ada".into()));
         assert_eq!(json["meta"]["age"], Value::from(36));
+    }
+
+    #[test]
+    fn id_is_aliased_from_underscore_id_for_default_pk_resources() {
+        // The bug this guards: a resource using the default `primary_key() = "id"`
+        // must find its id under `"id"` on Mongo, or every view/edit/attach link
+        // renders empty. `doc_to_json` mirrors `_id` to `id`.
+        let d = doc! { "_id": ObjectId::parse_str("507f1f77bcf86cd799439011").unwrap(),
+                       "title": "Post" };
+        let json = doc_to_json(d);
+        assert_eq!(json["id"], Value::String("507f1f77bcf86cd799439011".into()));
+        // And the id round-trips: the aliased value parses back to the same _id.
+        let filter = id_filter("id", json["id"].as_str().unwrap());
+        assert!(matches!(filter.get("_id"), Some(Bson::ObjectId(_))));
+    }
+
+    #[test]
+    fn an_explicit_id_field_is_not_clobbered_by_the_alias() {
+        // If a document already carries its own `id` (e.g. a legacy column), the
+        // alias must not overwrite it with `_id`.
+        let d = doc! { "_id": ObjectId::parse_str("507f1f77bcf86cd799439011").unwrap(),
+                       "id": "legacy-42" };
+        let json = doc_to_json(d);
+        assert_eq!(json["id"], Value::String("legacy-42".into()));
     }
 
     #[test]

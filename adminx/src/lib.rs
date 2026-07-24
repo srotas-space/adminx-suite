@@ -97,3 +97,10 @@ pub use adminx_audit as audit;
 #[cfg(feature = "attachments")]
 #[cfg_attr(docsrs, doc(cfg(feature = "attachments")))]
 pub use adminx_attachments as attachments;
+
+/// Cloud attachment backends — AWS S3, GCS, Azure Blob (`adminx::cloud::s3_from_env(..)`).
+/// Requires one of the `cloud-aws` / `cloud-gcp` / `cloud-azure` features. Hand
+/// the result to `adminx::attachments::init(..)`.
+#[cfg(any(feature = "cloud-aws", feature = "cloud-gcp", feature = "cloud-azure"))]
+#[cfg_attr(docsrs, doc(cfg(any(feature = "cloud-aws", feature = "cloud-gcp", feature = "cloud-azure"))))]
+pub use adminx_cloud as cloud;

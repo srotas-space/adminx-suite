@@ -14,6 +14,8 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 actix-web = "4"
+actix-multipart = "0.7"
+futures-util = "0.3"
 
 [dev-dependencies]
 adminx-seaorm = { path = "../adminx-seaorm" }

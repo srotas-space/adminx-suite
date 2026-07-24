@@ -21,9 +21,18 @@ or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in)
   Mongo, browsable from an append-only in-panel log and a per-record **History**
   page linked from every detail view.
 - **File attachments** — optional `adminx-attachments` crate: attach files to
-  any resource (`file_fields()`), stored on local disk, metadata over SQL or
-  Mongo, with attach/serve/detach routes and an upload widget on the detail page.
-  Replaces on re-upload and purges on record delete.
+  any resource (`file_fields()`), metadata over SQL or Mongo, with attach/serve/
+  detach routes and an upload widget on the detail page. Replaces on re-upload
+  and purges on record delete.
+- **Cloud storage backends** — optional `adminx-cloud` crate: AWS S3, Google
+  Cloud Storage and Azure Blob for attachment bytes, over one `object_store`-
+  backed `BlobStore`, enabled per-provider by feature flag. One-line swap from
+  local disk; everything above the backend is unchanged.
+- **Framework/backend parity** — audit, attachments and RBAC all verified running
+  across every combination of {Actix, Axum} x {SeaORM/SQLite, MongoDB}. Mongo now
+  aliases `_id` to `id`, so a resource written for SQL runs unchanged on Mongo.
+  `scripts/matrix.sh` boots the demo in all four combos and smoke-tests the full
+  upload/serve/audit/purge lifecycle over HTTP.
 - **Custom actions**, **CSV / JSON export**, pagination, sorting, soft-delete.
 - **Seeding + admin CLI** — `adminx create-admin` and `adminx seed` (SQL or Mongo).
 - **Dark-mode UI** (TailwindCSS + Tera).
@@ -40,10 +49,6 @@ or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in)
 ## 💡 Exploring
 
 - Field-level permissions.
-- **Attachments: S3 / object-store backend** — a production `BlobStore` beyond
-  local disk (today's MVP is local-only).
-- **Attachments: Actix adapter** — the upload/serve/detach routes exist only in
-  adminx-axum so far.
 - **Attachments: image variants** — lazy thumbnails/resizes and signed public
   URLs (today files are served auth-gated, full-size).
 - **Audit: revert** — reinstating a previous version, once the FK and

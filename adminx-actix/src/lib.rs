@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use adminx_core::attach::UploadedFile;
 use adminx_core::auth;
 use adminx_core::csrf;
 use adminx_core::registry::all_resources;
@@ -17,9 +18,11 @@ use adminx_core::response::{ApiBody, ApiResponse};
 use adminx_core::storage::storage;
 use adminx_core::ui;
 
+use actix_multipart::Multipart;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use actix_web::http::StatusCode;
 use actix_web::{web, HttpRequest, HttpResponse, Scope};
+use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -197,6 +200,86 @@ fn resource_routes(resource: Box<dyn Resource>, mount: &'static str) -> Scope {
                 let csrf = form.remove(csrf::FIELD_NAME);
                 async move {
                     into_response(r.delete_form(&make_ctx(&req, mount), &path.into_inner(), csrf).await)
+                }
+            },
+        )
+    });
+
+    // ---------- File attachments ----------
+    // Upload rides a dedicated multipart endpoint; `_csrf` travels as a text
+    // part of the same body alongside the file. Mirrors the Axum adapter.
+    scope = scope.route("/{id}/attach/{field}", {
+        let r = r.clone();
+        web::post().to(
+            move |req: HttpRequest, path: web::Path<(String, String)>, mut payload: Multipart| {
+                let r = r.clone();
+                async move {
+                    let (id, field) = path.into_inner();
+                    let mut csrf = None;
+                    let mut file = None;
+                    while let Some(Ok(mut item)) = payload.next().await {
+                        let name = item
+                            .content_disposition()
+                            .and_then(|cd| cd.get_name().map(|s| s.to_string()));
+                        let filename = item
+                            .content_disposition()
+                            .and_then(|cd| cd.get_filename().map(|s| s.to_string()));
+                        let content_type = item.content_type().map(|m| m.to_string());
+                        // Drain this field's chunks into one buffer.
+                        let mut bytes = Vec::new();
+                        while let Some(Ok(chunk)) = item.next().await {
+                            bytes.extend_from_slice(&chunk);
+                        }
+                        match name.as_deref() {
+                            Some(n) if n == csrf::FIELD_NAME => {
+                                csrf = String::from_utf8(bytes).ok();
+                            }
+                            Some("file") => {
+                                file = Some(UploadedFile {
+                                    filename: filename.unwrap_or_else(|| "upload".into()),
+                                    content_type: content_type
+                                        .unwrap_or_else(|| "application/octet-stream".into()),
+                                    bytes,
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                    let ctx = make_ctx(&req, mount);
+                    match file {
+                        Some(file) => {
+                            into_response(r.attach_file(&ctx, &id, &field, csrf, file).await)
+                        }
+                        None => into_response(
+                            adminx_core::CoreError::BadRequest("no file in upload".into()).into(),
+                        ),
+                    }
+                }
+            },
+        )
+    });
+    scope = scope.route("/{id}/blob/{field}", {
+        let r = r.clone();
+        web::get().to(move |req: HttpRequest, path: web::Path<(String, String)>| {
+            let r = r.clone();
+            async move {
+                let (id, field) = path.into_inner();
+                into_response(r.serve_file(&make_ctx(&req, mount), &id, &field).await)
+            }
+        })
+    });
+    scope = scope.route("/{id}/detach/{field}", {
+        let r = r.clone();
+        web::post().to(
+            move |req: HttpRequest,
+                  path: web::Path<(String, String)>,
+                  form: web::Form<HashMap<String, String>>| {
+                let r = r.clone();
+                let mut form = form.into_inner();
+                let csrf = form.remove(csrf::FIELD_NAME);
+                async move {
+                    let (id, field) = path.into_inner();
+                    into_response(r.detach_file(&make_ctx(&req, mount), &id, &field, csrf).await)
                 }
             },
         )
