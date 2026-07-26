@@ -85,6 +85,15 @@ pub trait Resource: Send + Sync {
         Vec::new()
     }
 
+    /// Columns included in this resource's full-text search document. Empty (the
+    /// default) means the resource is not searchable — no search box, no
+    /// indexing. When non-empty *and* a search backend (`adminx-search`) is
+    /// registered, create/update keep the index in sync, delete removes the
+    /// record, and the list page grows a `?q=` search box.
+    fn search_fields(&self) -> Vec<&'static str> {
+        Vec::new()
+    }
+
     // ===== DEFAULT CRUD =====
 
     async fn list(&self, ctx: &ReqCtx) -> ApiResponse {
@@ -162,9 +171,33 @@ pub trait Resource: Send + Sync {
         // from/to keys, which the clause list can't represent one-to-one).
         let current_filters = crate::filters::filter_values(&ctx.query, &filter_fields);
 
-        let page = match storage().list(self.table_name(), &opts).await {
-            Ok(p) => p,
-            Err(e) => return CoreError::from(e).into(),
+        // A searchable resource shows a search box. A `?q=` term switches the
+        // table from the normal paginated list to full-text results: ask the
+        // index for matching ids in rank order, then hydrate the rows.
+        let searchable = crate::search::is_enabled() && !self.search_fields().is_empty();
+        let search_term = if searchable {
+            crate::search::query_term(ctx)
+        } else {
+            None
+        };
+
+        let page = if let Some(q) = &search_term {
+            let ids = crate::search::search_ids(self.base_path(), q, opts.per_page as usize).await;
+            let mut rows = Vec::new();
+            for id in &ids {
+                if let Ok(Some(row)) =
+                    storage().get(self.table_name(), self.primary_key(), id).await
+                {
+                    rows.push(row);
+                }
+            }
+            let total = rows.len() as u64;
+            crate::storage::ListPage { rows, total }
+        } else {
+            match storage().list(self.table_name(), &opts).await {
+                Ok(p) => p,
+                Err(e) => return CoreError::from(e).into(),
+            }
         };
         let headers = ui::derive_headers(&page.rows, self.primary_key());
 
@@ -181,6 +214,8 @@ pub trait Resource: Send + Sync {
         c.insert("current_filters", &current_filters);
         c.insert("has_filters", &(!filter_fields.is_empty()));
         c.insert("has_active_filters", &(!opts.filters.is_empty()));
+        c.insert("searchable", &searchable);
+        c.insert("search_term", &search_term.clone().unwrap_or_default());
         // Each row carries a delete form, so the page needs a CSRF token.
         ui::render_with_csrf(ctx, c, "list.html")
     }

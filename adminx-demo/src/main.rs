@@ -122,6 +122,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("ADMINX_UPLOAD_DIR").unwrap_or_else(|_| "adminx_uploads".to_string()),
     );
 
+    // --- search: register the in-memory (BM25) backend. Posts declare
+    // search_fields(), so create/update/delete now keep the index in sync and
+    // the Posts list page gains a search box. Swap init_memory() for a
+    // Meilisearch backend in production (nothing else changes). The in-memory
+    // index is non-persistent, so it's backfilled from the DB below. ---
+    adminx::search::init_memory();
+
     // --- auth ---
     configure_auth(AuthConfig {
         jwt_secret,
@@ -161,6 +168,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     adminx::rbac::register_resources();
     // The append-only audit log viewer.
     adminx::audit::register_resources();
+
+    // --- search backfill: the in-memory index starts empty on each boot, so
+    // load the existing posts and index them once. New writes stay in sync
+    // automatically from here. (A persistent backend like Meilisearch wouldn't
+    // need this on every start.) ---
+    {
+        let opts = QueryOptions {
+            page: 1,
+            per_page: 1000,
+            sort_by: None,
+            sort_desc: false,
+            filters: Vec::new(),
+        };
+        if let Ok(page) = storage().list("posts", &opts).await {
+            let _ = adminx::search::reindex(&PostResource, &page.rows).await;
+        }
+    }
 
     // --- serve ---
     // The only framework-shaped branch. The resources, auth, RBAC, audit and

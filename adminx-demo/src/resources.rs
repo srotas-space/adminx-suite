@@ -46,6 +46,12 @@ impl Resource for PostResource {
     fn file_fields(&self) -> Vec<adminx::attach::FileField> {
         vec![adminx::attach::FileField::new("cover", "Cover image").images()]
     }
+    /// Full-text search over title + body. With the `adminx-search` backend
+    /// registered (see `main`), the list page gains a search box and writes keep
+    /// the index in sync automatically.
+    fn search_fields(&self) -> Vec<&'static str> {
+        vec!["title", "body"]
+    }
     fn permit_keys(&self) -> Vec<&'static str> {
         vec!["title", "body", "published"]
     }

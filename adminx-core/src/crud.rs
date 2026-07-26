@@ -55,6 +55,11 @@ pub async fn create<R: Resource + ?Sized>(res: &R, ctx: &ReqCtx, body: Value) ->
                     return reject;
                 }
             }
+            // Keep the search index in sync. Best-effort and gated on both a
+            // registered backend and the resource opting in, so an app without
+            // search pays nothing.
+            reindex_after_write(res, last_insert_id.as_deref()).await;
+
             ApiResponse::created(json!({
                 "success": true,
                 "message": format!("{} created successfully", res.resource_name()),
@@ -62,6 +67,21 @@ pub async fn create<R: Resource + ?Sized>(res: &R, ctx: &ReqCtx, body: Value) ->
             }))
         }
         Err(e) => CoreError::from(e).into(),
+    }
+}
+
+/// After a create or update, index the record's current searchable document.
+/// Reads the row back so a partial update still indexes the full field set;
+/// issued only when search is on and the resource declares `search_fields`.
+async fn reindex_after_write<R: Resource + ?Sized>(res: &R, id: Option<&str>) {
+    let fields = res.search_fields();
+    if fields.is_empty() || !crate::search::is_enabled() {
+        return;
+    }
+    let Some(id) = id else { return };
+    if let Ok(Some(row)) = storage().get(res.table_name(), res.primary_key(), id).await {
+        let doc = crate::search::document_for(&row, &fields);
+        crate::search::index_record(res.base_path(), id, doc).await;
     }
 }
 
@@ -115,6 +135,9 @@ pub async fn update<R: Resource + ?Sized>(
                     }
                 }
             }
+            // Re-index the updated record (reads it back, so a partial update
+            // still indexes the full search document).
+            reindex_after_write(res, Some(id)).await;
             ApiResponse::ok(json!({
                 "success": true,
                 "message": format!("{} updated successfully", res.resource_name()),
@@ -164,6 +187,11 @@ pub async fn delete<R: Resource + ?Sized>(res: &R, ctx: &ReqCtx, id: &str) -> Ap
             // Skipped on a soft delete, where the record still exists.
             if !soft && crate::attach::is_enabled() {
                 crate::attach::purge(res.base_path(), id).await;
+            }
+            // Drop it from the search index too. A soft-deleted record still
+            // exists, but should no longer surface in search, so remove either way.
+            if crate::search::is_enabled() && !res.search_fields().is_empty() {
+                crate::search::remove_record(res.base_path(), id).await;
             }
             ApiResponse::ok(json!({
                 "success": true,

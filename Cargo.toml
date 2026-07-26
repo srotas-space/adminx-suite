@@ -9,6 +9,7 @@ members = [
     "adminx-audit",
     "adminx-attachments",
     "adminx-cloud",
+    "adminx-search",
     "adminx-seaorm",
     "adminx-axum",
     "adminx-actix",
@@ -30,6 +31,7 @@ adminx-rbac = { path = "adminx-rbac", version = "3.0.0" }
 adminx-audit = { path = "adminx-audit", version = "3.0.0" }
 adminx-attachments = { path = "adminx-attachments", version = "3.0.0" }
 adminx-cloud = { path = "adminx-cloud", version = "3.0.0" }
+adminx-search = { path = "adminx-search", version = "3.0.0" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_urlencoded = "0.7"

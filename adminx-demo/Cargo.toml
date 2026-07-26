@@ -30,7 +30,7 @@ mongo = ["adminx/mongo"]
 # The optional-but-always-on capabilities (rbac/audit/attachments) come through
 # regardless of framework/backend; the framework and backend adapters are
 # selected by the features above.
-adminx = { path = "../adminx", default-features = false, features = ["rbac", "audit", "attachments"] }
+adminx = { path = "../adminx", default-features = false, features = ["rbac", "audit", "attachments", "search"] }
 async-trait = { workspace = true }
 tokio = { workspace = true }
 serde_json = { workspace = true }

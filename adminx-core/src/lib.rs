@@ -24,6 +24,7 @@ pub mod ratelimit;
 pub mod registry;
 pub mod request;
 pub mod resource;
+pub mod search;
 pub mod response;
 pub mod storage;
 pub mod ui;
@@ -39,6 +40,7 @@ pub use menu::{MenuAction, MenuItem};
 pub use registry::{all_resources, get_registered_menus, register_resource};
 pub use request::{Claims, ReqCtx};
 pub use resource::Resource;
+pub use search::{indexer, set_indexer, Indexer};
 pub use response::{ApiBody, ApiResponse};
 pub use ui::set_tailwind_src;
 pub use storage::{
@@ -59,6 +61,7 @@ pub mod prelude {
     pub use crate::registry::{all_resources, register_resource};
     pub use crate::request::{Claims, ReqCtx};
     pub use crate::resource::Resource;
+    pub use crate::search::{set_indexer, Indexer};
     pub use crate::response::{ApiBody, ApiResponse};
     pub use crate::storage::{seed, set_storage, storage, QueryOptions, Storage};
 }

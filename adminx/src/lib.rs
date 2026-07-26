@@ -98,6 +98,13 @@ pub use adminx_audit as audit;
 #[cfg_attr(docsrs, doc(cfg(feature = "attachments")))]
 pub use adminx_attachments as attachments;
 
+/// Full-text search (`adminx::search::init_memory()`). Requires the `search`
+/// feature (or `search-meilisearch` for the Meilisearch backend). Powered by the
+/// standalone `searchex` crate; resources opt in with `search_fields()`.
+#[cfg(feature = "search")]
+#[cfg_attr(docsrs, doc(cfg(feature = "search")))]
+pub use adminx_search as search;
+
 /// Cloud attachment backends — AWS S3, GCS, Azure Blob (`adminx::cloud::s3_from_env(..)`).
 /// Requires one of the `cloud-aws` / `cloud-gcp` / `cloud-azure` features. Hand
 /// the result to `adminx::attachments::init(..)`.

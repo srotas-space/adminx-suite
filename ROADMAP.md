@@ -33,6 +33,10 @@ or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in)
   aliases `_id` to `id`, so a resource written for SQL runs unchanged on Mongo.
   `scripts/matrix.sh` boots the demo in all four combos and smoke-tests the full
   upload/serve/audit/purge lifecycle over HTTP.
+- **Full-text search** — optional `adminx-search` crate, powered by the
+  standalone `searchex` crate: resources declare `search_fields()`, writes keep
+  the index in sync automatically, and the list page gains a `?q=` search box
+  with BM25 relevance. In-memory backend by default; Meilisearch via a feature.
 - **Custom actions**, **CSV / JSON export**, pagination, sorting, soft-delete.
 - **Seeding + admin CLI** — `adminx create-admin` and `adminx seed` (SQL or Mongo).
 - **Dark-mode UI** (TailwindCSS + Tera).

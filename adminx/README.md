@@ -1,5 +1,6 @@
 <div align="center">
-<img src="https://srotasspace.s3.ap-south-1.amazonaws.com/srotas.svg" alt="QRush" width="100" />
+<img src="https://srotasspace.s3.ap-south-1.amazonaws.com/srotas.svg" alt="Adminx" width="100" />
+</div>
 
 # adminx
 
@@ -25,6 +26,9 @@ your resource code never moves.
 - 🛡️ &nbsp;**Hardened by default** — CSRF tokens on every form, per-account rate limiting on login & MFA
 - 🔒 &nbsp;**MFA** — TOTP (authenticator apps) with one-time backup codes
 - ⚡ &nbsp;**Custom actions**, **CSV/JSON export**, pagination, sorting, soft-delete
+- 📝 &nbsp;**Audit logging** (`adminx-audit`) — every create/update/delete recorded with a per-column before/after diff, browsable as an in-panel history
+- 📎 &nbsp;**File attachments** (`adminx-attachments`) — attach files to any resource, on local disk or **AWS S3 · GCS · Azure** (`adminx-cloud`)
+- 🔎 &nbsp;**Full-text search** (`adminx-search`) — searchable resources with BM25 relevance, kept in sync on every write (powered by the standalone [`searchex`](https://crates.io/crates/searchex) crate)
 - 🌱 &nbsp;**Seeding** and admin-user creation from a **CLI** or from code
 - 🔄 &nbsp;The *same* resource code on **Actix or Axum**, over **SQL or Mongo**
 
@@ -52,6 +56,9 @@ your resource code never moves.
   - [CSRF protection](#csrf-protection)
   - [Rate limiting](#rate-limiting)
   - [Fine-grained RBAC (`adminx-rbac`)](#fine-grained-rbac-adminx-rbac)
+  - [Audit logging (`adminx-audit`)](#audit-logging-adminx-audit)
+  - [File attachments (`adminx-attachments` / `adminx-cloud`)](#file-attachments-adminx-attachments--adminx-cloud)
+  - [Full-text search (`adminx-search`)](#full-text-search-adminx-search)
   - [Protecting the panel with HTTP Basic Auth](#protecting-the-panel-with-http-basic-auth)
   - [Multi-factor auth (MFA)](#multi-factor-auth-mfa)
   - [The `adminx` CLI](#the-adminx-cli)
@@ -601,6 +608,8 @@ Four methods are required; the rest have defaults you override to customize.
 | `menu_group()` / `menu()` | | sidebar grouping / label |
 | `form_structure()` | | custom form (else derived from `permit_keys`) |
 | `filterable_fields()` | | `[]` — list filters (see below) |
+| `file_fields()` | | `[]` — file-upload fields (needs [`adminx-attachments`](#file-attachments-adminx-attachments--adminx-cloud)) |
+| `search_fields()` | | `[]` — full-text columns (needs [`adminx-search`](#full-text-search-adminx-search)) |
 | `custom_actions()` | | `[]` — id-scoped actions |
 | `soft_delete()` | | `true` when `"deleted"` is permitted |
 | `list/get/create/update/delete` | | full default CRUD via `Storage` |
@@ -849,6 +858,115 @@ How it fits together:
   process, so a multi-instance deployment editing permissions on one node won't
   invalidate its peers until they reload. A shared-store/TTL option is on the
   [ROADMAP](ROADMAP.md).
+
+### Audit logging (`adminx-audit`)
+
+Record **who changed what**. Add the optional `adminx-audit` crate and every
+create / update / delete through the default CRUD is logged with the acting admin
+and a **per-column before/after diff** — in the spirit of Rails' PaperTrail. Leave
+it out and adminx issues not one extra query.
+
+```toml
+adminx = { version = "3", features = ["axum", "seaorm", "audit"] }
+```
+
+```rust
+use adminx::audit::{self, AuditConfig};
+
+adminx::seaorm::init(&db_url).await?;                  // 1. storage
+adminx::seed(audit::migrate_sql()).await?;             // 2. table (SQL backends only; Mongo skips)
+audit::init(AuditConfig::default());                   // 3. register the auditor (before auth)
+configure_auth(AuthConfig { /* ... */ });
+register_resource(Box::new(PostResource));
+audit::register_resources();                           // 4. the in-panel log viewer (optional)
+```
+
+- **Storage-agnostic & pluggable**, exactly like `adminx-rbac`: rows go through
+  the same `Storage` trait, so it works over SeaORM or Mongo.
+- **Diffs are real** — only columns that actually changed are stored, as
+  `{"column": [old, new]}`; a no-op save records nothing.
+- **A per-record History** page is linked from every detail view; the full log
+  lives at `/adminx/adminx-audit-versions/list`, and is **append-only** (edits
+  are refused with `405`).
+- **Failure policy** is best-effort by default (a log failure never blocks the
+  write); opt into `AuditConfig::strict()` for compliance.
+
+See the [`adminx-audit`](https://crates.io/crates/adminx-audit) crate for details.
+
+### File attachments (`adminx-attachments` / `adminx-cloud`)
+
+Attach files to any resource. A resource declares its file fields; the detail
+page then shows an upload widget, and adminx exposes attach / serve / detach
+routes — an ActiveStorage-shaped layer.
+
+```toml
+adminx = { version = "3", features = ["axum", "seaorm", "attachments"] }
+```
+
+```rust
+// register a backend — local disk here (swap for cloud below)
+adminx::attachments::init_local("./adminx_uploads");
+// on a SQL backend, create the metadata table:
+adminx::seed(adminx::attachments::migrate_sql()).await?;
+```
+
+A resource opts in by listing its file fields:
+
+```rust
+fn file_fields(&self) -> Vec<adminx::attach::FileField> {
+    vec![adminx::attach::FileField::new("cover", "Cover image").images()]
+}
+```
+
+- **One file per field**, replaced on re-upload; **purged when the record is
+  deleted**, so blobs never outlive their owner.
+- **Metadata over SQL or Mongo** (via the `Storage` trait); bytes go to a
+  pluggable `BlobStore`.
+- **Cloud backends** — enable `adminx-cloud` for **AWS S3, Google Cloud Storage,
+  or Azure Blob**, a one-line swap from local disk:
+
+  ```toml
+  adminx = { version = "3", features = ["axum", "seaorm", "cloud-aws"] }
+  ```
+  ```rust
+  adminx::attachments::init(adminx::cloud::s3_from_env("my-bucket")?);
+  ```
+
+See [`adminx-attachments`](https://crates.io/crates/adminx-attachments) and
+[`adminx-cloud`](https://crates.io/crates/adminx-cloud).
+
+### Full-text search (`adminx-search`)
+
+Make resources searchable, with the index kept in sync automatically. Powered by
+the standalone [`searchex`](https://crates.io/crates/searchex) crate — the Rust
+analog of Searchkick — which adminx simply depends on.
+
+```toml
+adminx = { version = "3", features = ["axum", "seaorm", "search"] }
+```
+
+```rust
+adminx::search::init_memory();   // BM25 in-memory backend, no external service
+```
+
+A resource opts in by listing its searchable columns:
+
+```rust
+fn search_fields(&self) -> Vec<&'static str> { vec!["title", "body"] }
+```
+
+The list page then grows a `?q=` search box, results are **ranked by BM25
+relevance**, and every create / update / delete keeps the index current. The
+in-memory backend is non-persistent, so backfill it at startup:
+
+```rust
+let page = adminx::core::storage::storage().list("posts", &opts).await?;
+adminx::search::reindex(&PostResource, &page.rows).await?;
+```
+
+For production, enable `search-meilisearch` and register a
+`searchex::MeilisearchBackend` via `adminx::search::init(..)` — nothing about
+your resources changes. See [`adminx-search`](https://crates.io/crates/adminx-search).
 
 ### Protecting the panel with HTTP Basic Auth
 
@@ -1179,6 +1297,11 @@ Actix + Axum (Axum 0.8), dynamic JSON CRUD, Tera HTML UI, JWT-cookie auth + RBAC
 **TOTP MFA with backup codes**, **list filters**, custom actions, CSV/JSON export,
 **seeding + admin CLI**, pagination/sort, health, and the single-name **`adminx`**
 facade.
+
+Optional add-on crates, each verified across all four framework/backend combos:
+**audit logging** (`adminx-audit`), **file attachments** (`adminx-attachments`,
+with **S3 / GCS / Azure** via `adminx-cloud`), and **full-text search**
+(`adminx-search`, powered by the standalone `searchex` crate).
 
 Roadmap: a switch to make MFA mandatory (today it's a skippable prompt), and
 backup-code regeneration from an account page.
