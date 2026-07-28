@@ -34,7 +34,7 @@ or [discussion](https://github.com/srotas-space/adminx/discussions) to weigh in)
   `scripts/matrix.sh` boots the demo in all four combos and smoke-tests the full
   upload/serve/audit/purge lifecycle over HTTP.
 - **Full-text search** — optional `adminx-search` crate, powered by the
-  standalone `searchex` crate: resources declare `search_fields()`, writes keep
+  standalone `searchez` crate: resources declare `search_fields()`, writes keep
   the index in sync automatically, and the list page gains a `?q=` search box
   with BM25 relevance. In-memory backend by default; Meilisearch via a feature.
 - **Custom actions**, **CSV / JSON export**, pagination, sorting, soft-delete.

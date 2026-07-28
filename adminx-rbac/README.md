@@ -1,5 +1,9 @@
 # adminx-rbac
 
+[![crates.io](https://img.shields.io/crates/v/adminx-rbac.svg)](https://crates.io/crates/adminx-rbac)
+[![docs.rs](https://img.shields.io/docsrs/adminx-rbac)](https://docs.rs/adminx-rbac)
+[![license: MIT](https://img.shields.io/crates/l/adminx-rbac.svg)](https://github.com/srotas-space/adminx/blob/main/LICENSE)
+
 **Pluggable, DB-backed RBAC** for the [adminx](https://crates.io/crates/adminx)
 admin-panel framework: gate every resource route by **`(role, action, resource)`**
 permissions read from your database and editable at runtime — in the spirit of

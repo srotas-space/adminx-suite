@@ -1,6 +1,6 @@
 # adminx-demo
 
-> A complete [`adminx`](../README.md) app you can run in one command and deploy to a single EC2 box.
+> A complete [`adminx`](https://crates.io/crates/adminx) app you can run in one command and deploy to a single EC2 box.
 
 Built on the single **`adminx`** facade (`features = ["axum", "seaorm", "rbac"]`):
 

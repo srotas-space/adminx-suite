@@ -18,16 +18,19 @@ keywords = ["admin", "panel", "crud", "actix", "axum"]
 categories = ["web-programming", "web-programming::http-server", "database"]
 
 [dependencies]
-adminx-core   = { path = "../adminx-core",   version = "3.0.0" }
-adminx-actix  = { path = "../adminx-actix",  version = "3.0.0", optional = true }
-adminx-axum   = { path = "../adminx-axum",   version = "3.0.0", optional = true }
-adminx-seaorm = { path = "../adminx-seaorm", version = "3.0.0", optional = true }
-adminx-mongo  = { path = "../adminx-mongo",  version = "3.0.0", optional = true }
-adminx-rbac   = { path = "../adminx-rbac",   version = "3.0.0", optional = true }
-adminx-audit  = { path = "../adminx-audit",  version = "3.0.0", optional = true }
-adminx-attachments = { path = "../adminx-attachments", version = "3.0.0", optional = true }
-adminx-cloud  = { path = "../adminx-cloud",  version = "3.0.0", optional = true }
-adminx-search = { path = "../adminx-search", version = "3.0.0", optional = true }
+# Internal crates inherit their path + version from [workspace.dependencies] in
+# the suite root — one source of truth, so a release bump changes the version in
+# exactly one place. `optional` / `features` are layered on per feature here.
+adminx-core   = { workspace = true }
+adminx-actix  = { workspace = true, optional = true }
+adminx-axum   = { workspace = true, optional = true }
+adminx-seaorm = { workspace = true, optional = true }
+adminx-mongo  = { workspace = true, optional = true }
+adminx-rbac   = { workspace = true, optional = true }
+adminx-audit  = { workspace = true, optional = true }
+adminx-attachments = { workspace = true, optional = true }
+adminx-cloud  = { workspace = true, optional = true }
+adminx-search = { workspace = true, optional = true }
 
 # CLI-only dependencies (pulled in only by the `cli` feature).
 clap    = { version = "4", features = ["derive", "env"], optional = true }
@@ -53,7 +56,7 @@ attachments = ["dep:adminx-attachments"]
 cloud-aws = ["attachments", "dep:adminx-cloud", "adminx-cloud/aws"]
 cloud-gcp = ["attachments", "dep:adminx-cloud", "adminx-cloud/gcp"]
 cloud-azure = ["attachments", "dep:adminx-cloud", "adminx-cloud/azure"]
-# Full-text search (searchex-backed). `search` = in-memory; add `search-meilisearch`
+# Full-text search (searchez-backed). `search` = in-memory; add `search-meilisearch`
 # for the Meilisearch backend.
 search = ["dep:adminx-search"]
 search-meilisearch = ["search", "adminx-search/meilisearch"]

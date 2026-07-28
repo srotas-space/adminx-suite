@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/adminx-audit.svg)](https://crates.io/crates/adminx-audit)
 [![docs.rs](https://img.shields.io/docsrs/adminx-audit)](https://docs.rs/adminx-audit)
-[![license: MIT](https://img.shields.io/crates/l/adminx-audit.svg)](../LICENSE)
+[![license: MIT](https://img.shields.io/crates/l/adminx-audit.svg)](https://github.com/srotas-space/adminx/blob/main/LICENSE)
 
 > **Who changed what, and what it used to be.** Optional audit logging for
 > [adminx](https://crates.io/crates/adminx).

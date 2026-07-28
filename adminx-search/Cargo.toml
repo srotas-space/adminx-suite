@@ -1,6 +1,6 @@
 [package]
 name = "adminx-search"
-description = "Full-text search for the adminx admin-panel framework, powered by the standalone searchex crate. Resources declare searchable fields; create/update/delete keep the index in sync automatically, and the list page gains a search box."
+description = "Full-text search for the adminx admin-panel framework, powered by the standalone searchez crate. Resources declare searchable fields; create/update/delete keep the index in sync automatically, and the list page gains a search box."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,14 +19,14 @@ async-trait.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 # The standalone search-model layer. adminx-search is only the glue between it
-# and adminx's Indexer seam — searchex itself knows nothing about adminx.
-searchex = "0.1.2"
+# and adminx's Indexer seam — searchez itself knows nothing about adminx.
+searchez = { path = "../../searchez", version = "1" }
 
-# Optional: forward searchex's Meilisearch backend so `adminx-search`'s own
+# Optional: forward searchez's Meilisearch backend so `adminx-search`'s own
 # `meilisearch` feature turns it on end to end.
 [features]
 default = []
-meilisearch = ["searchex/meilisearch"]
+meilisearch = ["searchez/meilisearch"]
 
 [dev-dependencies]
 tokio = { workspace = true }

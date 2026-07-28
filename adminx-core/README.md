@@ -1,5 +1,9 @@
 # adminx-core
 
+[![crates.io](https://img.shields.io/crates/v/adminx-core.svg)](https://crates.io/crates/adminx-core)
+[![docs.rs](https://img.shields.io/docsrs/adminx-core)](https://docs.rs/adminx-core)
+[![license: MIT](https://img.shields.io/crates/l/adminx-core.svg)](https://github.com/srotas-space/adminx/blob/main/LICENSE)
+
 Framework- and database-neutral **core** of the [adminx](https://crates.io/crates/adminx)
 admin-panel framework: the `Resource` trait, the `Storage` abstraction, the
 registry, neutral `ReqCtx`/`ApiResponse` types, the Tera-rendered UI, JWT auth +

@@ -1,5 +1,9 @@
 # adminx-axum
 
+[![crates.io](https://img.shields.io/crates/v/adminx-axum.svg)](https://crates.io/crates/adminx-axum)
+[![docs.rs](https://img.shields.io/docsrs/adminx-axum)](https://docs.rs/adminx-axum)
+[![license: MIT](https://img.shields.io/crates/l/adminx-axum.svg)](https://github.com/srotas-space/adminx/blob/main/LICENSE)
+
 **Axum web adapter** for the [adminx](https://crates.io/crates/adminx) admin-panel framework.
 
 ## You probably want `adminx`

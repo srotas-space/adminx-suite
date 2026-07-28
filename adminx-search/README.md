@@ -2,10 +2,10 @@
 
 [![crates.io](https://img.shields.io/crates/v/adminx-search.svg)](https://crates.io/crates/adminx-search)
 [![docs.rs](https://img.shields.io/docsrs/adminx-search)](https://docs.rs/adminx-search)
-[![license: MIT](https://img.shields.io/crates/l/adminx-search.svg)](../LICENSE)
+[![license: MIT](https://img.shields.io/crates/l/adminx-search.svg)](https://github.com/srotas-space/adminx/blob/main/LICENSE)
 
 > **Full-text search for [adminx](https://crates.io/crates/adminx)**, powered by
-> the standalone [`searchex`](https://crates.io/crates/searchex) crate.
+> the standalone [`searchez`](https://crates.io/crates/searchez) crate.
 
 A resource declares its searchable fields; adminx then keeps the index in sync
 automatically — create/update index the record, delete removes it — and the list
@@ -18,12 +18,12 @@ no extra queries.
 
 ```
 adminx-core        the Indexer seam + the ?q= search box on the list page
-adminx-search ←──  drives a searchex::Backend behind that seam (this crate)
-searchex           the standalone search-model layer (in-memory / Meilisearch)
+adminx-search ←──  drives a searchez::Backend behind that seam (this crate)
+searchez           the standalone search-model layer (in-memory / Meilisearch)
 ```
 
-`searchex` is a general-purpose crate that knows nothing about adminx. This crate
-is just the glue: it maps adminx's neutral `Indexer` seam onto a `searchex::Backend`.
+`searchez` is a general-purpose crate that knows nothing about adminx. This crate
+is just the glue: it maps adminx's neutral `Indexer` seam onto a `searchez::Backend`.
 Swap the backend without touching your resources.
 
 ## Install
@@ -80,7 +80,7 @@ only needed once — or after switching backends.
 
 ### In-memory (feature `search`)
 
-`init_memory()` uses searchex's BM25 in-memory engine. No external service —
+`init_memory()` uses searchez's BM25 in-memory engine. No external service —
 ideal for development and small single-process datasets. Non-persistent (see
 [Backfilling](#backfilling)).
 
@@ -89,13 +89,13 @@ ideal for development and small single-process datasets. Non-persistent (see
 A production backend backed by a Meilisearch server:
 
 ```rust,ignore
-let backend = searchex::MeilisearchBackend::new("http://localhost:7700", Some("masterKey"))?;
+let backend = searchez::MeilisearchBackend::new("http://localhost:7700", Some("masterKey"))?;
 adminx::search::init(backend);
 ```
 
-Nothing about your resources changes. (searchex's Meilisearch backend is
+Nothing about your resources changes. (searchez's Meilisearch backend is
 compile-verified but not yet exercised against a live server in CI — see the
-searchex README.)
+searchez README.)
 
 ## What is and isn't indexed
 

@@ -1,24 +1,52 @@
 <div align="center">
-<img src="https://srotasspace.s3.ap-south-1.amazonaws.com/srotas.svg" alt="Adminx" width="100" />
-</div>
+
+<img src="https://srotasspace.s3.ap-south-1.amazonaws.com/srotas.svg" alt="adminx" width="110" />
 
 # adminx
 
+**One `Resource` definition → a complete admin panel.**<br/>
+Any web framework. Any database. Pure Rust.
+
 [![crates.io](https://img.shields.io/crates/v/adminx.svg)](https://crates.io/crates/adminx)
+[![Downloads](https://img.shields.io/crates/d/adminx.svg)](https://crates.io/crates/adminx)
 [![docs.rs](https://img.shields.io/docsrs/adminx)](https://docs.rs/adminx)
+[![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange.svg)](https://www.rust-lang.org)
 [![license: MIT](https://img.shields.io/crates/l/adminx.svg)](./LICENSE)
 
+[**Install**](#install) · [**Quick start**](#how-to-use) · [**Docs**](https://docs.rs/adminx) · [**Reference**](#reference) · [**Deploy**](#deployment)
 
+</div>
 
-**One `Resource` definition → a complete admin panel.** Any web framework, any database.
+---
 
 A **framework-neutral admin-panel framework** for Rust. Write a resource once and
 serve it over **Actix Web** or **Axum**, backed by **PostgreSQL · MySQL · SQLite**
-(SeaORM) or **MongoDB**. The logic lives in a neutral core; the frameworks and
-databases are thin, swappable adapters — switching either is a one-line change and
-your resource code never moves.
+(SeaORM) or **MongoDB**. The logic lives in a neutral core; frameworks and
+databases are thin, swappable adapters — switching either is a one-line change,
+and your resource code never moves.
 
-**Per resource, with almost no boilerplate, you get:**
+## Quick taste
+
+Implement four methods on a type, and adminx generates the rest:
+
+```rust
+use adminx::prelude::*;
+
+#[async_trait]
+impl Resource for PostResource {
+    fn resource_name(&self) -> &'static str { "Posts" }   // display name
+    fn base_path(&self)     -> &'static str { "posts" }   // URL segment
+    fn table_name(&self)    -> &'static str { "posts" }   // table / collection
+    fn clone_box(&self) -> Box<dyn Resource> { Box::new(self.clone()) }
+    fn permit_keys(&self) -> Vec<&'static str> { vec!["title", "body", "published"] }
+}
+```
+
+That single `impl` gives you a **REST/JSON API**, a rendered **HTML admin UI**,
+create/edit forms, list filters, CSV/JSON export, and role-gated auth — all
+generated, on the framework and database of your choice. Nothing else to wire up.
+
+## Features
 
 - 🧩 &nbsp;Auto **CRUD** — a REST/JSON API *and* a rendered HTML admin UI
 - 🔍 &nbsp;**List filters** — text, select, boolean, and date-range (collapsible sidebar)
@@ -28,9 +56,26 @@ your resource code never moves.
 - ⚡ &nbsp;**Custom actions**, **CSV/JSON export**, pagination, sorting, soft-delete
 - 📝 &nbsp;**Audit logging** (`adminx-audit`) — every create/update/delete recorded with a per-column before/after diff, browsable as an in-panel history
 - 📎 &nbsp;**File attachments** (`adminx-attachments`) — attach files to any resource, on local disk or **AWS S3 · GCS · Azure** (`adminx-cloud`)
-- 🔎 &nbsp;**Full-text search** (`adminx-search`) — searchable resources with BM25 relevance, kept in sync on every write (powered by the standalone [`searchex`](https://crates.io/crates/searchex) crate)
+- 🔎 &nbsp;**Full-text search** (`adminx-search`) — searchable resources with BM25 relevance, kept in sync on every write (powered by the standalone [`searchez`](https://crates.io/crates/searchez) crate)
 - 🌱 &nbsp;**Seeding** and admin-user creation from a **CLI** or from code
 - 🔄 &nbsp;The *same* resource code on **Actix or Axum**, over **SQL or Mongo**
+
+## The `adminx` family
+
+You depend on the single **`adminx`** facade and enable what you need with Cargo
+features — nothing you don't select is ever compiled. Under the hood it's a family
+of small, focused crates:
+
+| Crate | Role |
+|---|---|
+| [`adminx`](https://crates.io/crates/adminx) | the facade you depend on — re-exports the rest behind features |
+| [`adminx-core`](https://crates.io/crates/adminx-core) | framework/DB-neutral core: the `Resource` trait, storage & auth |
+| [`adminx-axum`](https://crates.io/crates/adminx-axum) · [`adminx-actix`](https://crates.io/crates/adminx-actix) | web-framework adapters |
+| [`adminx-seaorm`](https://crates.io/crates/adminx-seaorm) · [`adminx-mongo`](https://crates.io/crates/adminx-mongo) | storage backends (SQL / MongoDB) |
+| [`adminx-rbac`](https://crates.io/crates/adminx-rbac) | DB-backed, per-action RBAC |
+| [`adminx-audit`](https://crates.io/crates/adminx-audit) | audit logging with before/after diffs |
+| [`adminx-attachments`](https://crates.io/crates/adminx-attachments) · [`adminx-cloud`](https://crates.io/crates/adminx-cloud) | file attachments + S3 / GCS / Azure |
+| [`adminx-search`](https://crates.io/crates/adminx-search) | full-text search (via [`searchez`](https://crates.io/crates/searchez)) |
 
 ---
 
@@ -97,8 +142,7 @@ async-trait = "0.1"
 | Actix + MongoDB | `["actix", "mongo"]` | `actix-web = "4"` |
 
 > You do **not** add `sea-orm` or `mongodb` yourself — the storage adapter wraps
-> the driver. During local development use a path dep:
-> `adminx = { path = "../crates/adminx-suite/adminx", features = [...] }`.
+> the driver.
 
 ---
 
@@ -938,7 +982,7 @@ See [`adminx-attachments`](https://crates.io/crates/adminx-attachments) and
 ### Full-text search (`adminx-search`)
 
 Make resources searchable, with the index kept in sync automatically. Powered by
-the standalone [`searchex`](https://crates.io/crates/searchex) crate — the Rust
+the standalone [`searchez`](https://crates.io/crates/searchez) crate — the Rust
 analog of Searchkick — which adminx simply depends on.
 
 ```toml
@@ -965,7 +1009,7 @@ adminx::search::reindex(&PostResource, &page.rows).await?;
 ```
 
 For production, enable `search-meilisearch` and register a
-`searchex::MeilisearchBackend` via `adminx::search::init(..)` — nothing about
+`searchez::MeilisearchBackend` via `adminx::search::init(..)` — nothing about
 your resources changes. See [`adminx-search`](https://crates.io/crates/adminx-search).
 
 ### Protecting the panel with HTTP Basic Auth
@@ -1301,7 +1345,7 @@ facade.
 Optional add-on crates, each verified across all four framework/backend combos:
 **audit logging** (`adminx-audit`), **file attachments** (`adminx-attachments`,
 with **S3 / GCS / Azure** via `adminx-cloud`), and **full-text search**
-(`adminx-search`, powered by the standalone `searchex` crate).
+(`adminx-search`, powered by the standalone `searchez` crate).
 
 Roadmap: a switch to make MFA mandatory (today it's a skippable prompt), and
 backup-code regeneration from an account page.
@@ -1359,7 +1403,7 @@ Made with ❤️ by [Srotas Space](https://open-source.srotas.space)
   [LinkedIn](https://www.linkedin.com/in/snmmaurya/)
 
 - **[Deepak Maurya](https://github.com/deepxmaurya)** - Core Developer & Contributor
-  <img src="https://srotasspace.s3.ap-south-1.amazonaws.com/deepx.png" alt="Deepak Maurya" width="80" height="80" style="border-radius: 50%;"> 
+  <img src="https://srotasspace.s3.ap-south-1.amazonaws.com/deepx.jpeg" alt="Deepak Maurya" width="80" height="80" style="border-radius: 50%;"> 
   [LinkedIn](https://www.linkedin.com/in/deepxmaurya/)
 
 ---

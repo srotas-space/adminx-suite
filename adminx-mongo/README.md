@@ -1,5 +1,9 @@
 # adminx-mongo
 
+[![crates.io](https://img.shields.io/crates/v/adminx-mongo.svg)](https://crates.io/crates/adminx-mongo)
+[![docs.rs](https://img.shields.io/docsrs/adminx-mongo)](https://docs.rs/adminx-mongo)
+[![license: MIT](https://img.shields.io/crates/l/adminx-mongo.svg)](https://github.com/srotas-space/adminx/blob/main/LICENSE)
+
 **MongoDB storage backend** for the [adminx](https://crates.io/crates/adminx) admin-panel framework.
 
 ## You probably want `adminx`

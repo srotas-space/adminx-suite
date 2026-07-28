@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/adminx-cloud.svg)](https://crates.io/crates/adminx-cloud)
 [![docs.rs](https://img.shields.io/docsrs/adminx-cloud)](https://docs.rs/adminx-cloud)
-[![license: MIT](https://img.shields.io/crates/l/adminx-cloud.svg)](../LICENSE)
+[![license: MIT](https://img.shields.io/crates/l/adminx-cloud.svg)](https://github.com/srotas-space/adminx/blob/main/LICENSE)
 
 > **AWS S3 · Google Cloud Storage · Azure Blob** backends for
 > [adminx](https://crates.io/crates/adminx) file attachments.

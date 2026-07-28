@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/adminx-attachments.svg)](https://crates.io/crates/adminx-attachments)
 [![docs.rs](https://img.shields.io/docsrs/adminx-attachments)](https://docs.rs/adminx-attachments)
-[![license: MIT](https://img.shields.io/crates/l/adminx-attachments.svg)](../LICENSE)
+[![license: MIT](https://img.shields.io/crates/l/adminx-attachments.svg)](https://github.com/srotas-space/adminx/blob/main/LICENSE)
 
 > **Attach files to any resource.** Optional file uploads for
 > [adminx](https://crates.io/crates/adminx) — an ActiveStorage-shaped layer for
@@ -20,9 +20,9 @@ new tables.
 
 ## Two swappable layers
 
-| Layer | Responsibility | MVP |
+| Layer | Responsibility | Backend |
 | --- | --- | --- |
-| `BlobStore` | holds the raw bytes | `LocalFsStore` (local disk) |
+| `BlobStore` | holds the raw bytes | `LocalFsStore` (local disk), or **S3 / GCS / Azure** via [`adminx-cloud`](https://crates.io/crates/adminx-cloud) |
 | `adminx_attachments` table | filename, type, size, storage key | via adminx's `Storage` — SeaORM **or** MongoDB |
 
 The bytes go to the blob store under an opaque key; the metadata row records the
@@ -106,9 +106,15 @@ mutating route.
 
 ## Backend (`BlobStore`)
 
-`init_local(dir)` is the batteries-included path. To store bytes elsewhere,
-implement `BlobStore` (three methods — `put` / `get` / `delete`) and register it
-with `init(Box::new(your_store))`.
+`init_local(dir)` is the batteries-included path. For cloud storage, add
+[`adminx-cloud`](https://crates.io/crates/adminx-cloud) and swap one line:
+
+```rust,ignore
+adminx::attachments::init(adminx::cloud::s3_from_env("my-bucket")?);   // or gcs_/azure_
+```
+
+To store bytes anywhere else, implement `BlobStore` (three methods — `put` /
+`get` / `delete`) and register it with `init(Box::new(your_store))`.
 
 ```rust,ignore
 #[async_trait]
@@ -121,13 +127,13 @@ impl BlobStore for MyS3Store {
 
 ## Current limits
 
-MVP scope — deliberately small, correct first:
-
-- **Local disk only.** S3 / object-store backends are next.
-- **Axum only.** The Actix adapter comes after the slice is proven.
 - **Whole file held in memory** on upload (fine for admin assets — logos,
   avatars, small docs). Streaming can come later.
-- **No image variants / thumbnails**, no signed URLs, one file per field.
+- **No image variants / thumbnails**, no signed URLs, one file per field —
+  files are served auth-gated at full size.
+
+Shipped since the initial cut: **Actix and Axum** adapters both, and **S3 / GCS /
+Azure** backends via [`adminx-cloud`](https://crates.io/crates/adminx-cloud).
 
 ## Schema
 

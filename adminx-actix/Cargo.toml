@@ -7,6 +7,11 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+documentation = "https://docs.rs/adminx-actix"
+homepage = "https://github.com/srotas-space/adminx"
+readme = "README.md"
+keywords = ["admin", "actix", "panel", "crud", "web"]
+categories = ["web-programming"]
 
 [dependencies]
 adminx-core.workspace = true
@@ -18,6 +23,6 @@ actix-multipart = "0.7"
 futures-util = "0.3"
 
 [dev-dependencies]
-adminx-seaorm = { path = "../adminx-seaorm" }
+adminx-seaorm = { workspace = true }
 tokio.workspace = true
 async-trait.workspace = true

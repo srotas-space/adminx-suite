@@ -100,7 +100,7 @@ pub use adminx_attachments as attachments;
 
 /// Full-text search (`adminx::search::init_memory()`). Requires the `search`
 /// feature (or `search-meilisearch` for the Meilisearch backend). Powered by the
-/// standalone `searchex` crate; resources opt in with `search_fields()`.
+/// standalone `searchez` crate; resources opt in with `search_fields()`.
 #[cfg(feature = "search")]
 #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
 pub use adminx_search as search;

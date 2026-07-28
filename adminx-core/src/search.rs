@@ -7,7 +7,7 @@
 // crate like `adminx-search` opts in.
 //
 // Core never names a search engine. `adminx-search` implements this trait over
-// the standalone `searchex` crate (in-memory, Meilisearch, ...); nothing here
+// the standalone `searchez` crate (in-memory, Meilisearch, ...); nothing here
 // depends on it.
 
 use crate::request::ReqCtx;

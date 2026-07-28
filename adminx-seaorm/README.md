@@ -1,5 +1,9 @@
 # adminx-seaorm
 
+[![crates.io](https://img.shields.io/crates/v/adminx-seaorm.svg)](https://crates.io/crates/adminx-seaorm)
+[![docs.rs](https://img.shields.io/docsrs/adminx-seaorm)](https://docs.rs/adminx-seaorm)
+[![license: MIT](https://img.shields.io/crates/l/adminx-seaorm.svg)](https://github.com/srotas-space/adminx/blob/main/LICENSE)
+
 **SeaORM storage backend** (PostgreSQL / MySQL / SQLite) for the [adminx](https://crates.io/crates/adminx) admin-panel framework.
 
 ## You probably want `adminx`

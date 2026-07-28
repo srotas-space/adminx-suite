@@ -7,6 +7,11 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+documentation = "https://docs.rs/adminx-core"
+homepage = "https://github.com/srotas-space/adminx"
+readme = "README.md"
+keywords = ["admin", "panel", "crud", "actix", "axum"]
+categories = ["web-programming", "authentication"]
 
 [dependencies]
 serde.workspace = true
