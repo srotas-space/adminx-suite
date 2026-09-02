@@ -285,6 +285,39 @@ fn resource_routes(resource: Box<dyn Resource>, mount: &'static str) -> Scope {
         )
     });
 
+    // ---------- Ordered relations ----------
+    scope = scope.route("/{id}/related/{name}", {
+        let r = r.clone();
+        web::get().to(move |req: HttpRequest, path: web::Path<(String, String)>| {
+            let r = r.clone();
+            async move {
+                let (id, name) = path.into_inner();
+                into_response(r.related_page(&make_ctx(&req, mount), &id, &name).await)
+            }
+        })
+    });
+    scope = scope.route("/{id}/related/{name}", {
+        let r = r.clone();
+        web::post().to(
+            move |req: HttpRequest,
+                  path: web::Path<(String, String)>,
+                  form: web::Form<HashMap<String, String>>| {
+                let r = r.clone();
+                let mut form = form.into_inner();
+                let csrf = form.remove(csrf::FIELD_NAME);
+                let op = form.remove("op");
+                let member_id = form.remove("member_id");
+                async move {
+                    let (id, name) = path.into_inner();
+                    into_response(
+                        r.related_action(&make_ctx(&req, mount), &id, &name, op, member_id, csrf)
+                            .await,
+                    )
+                }
+            },
+        )
+    });
+
     // ---------- Custom actions ----------
     scope = scope.route("/{id}/action/{name}", {
         let r = r.clone();
@@ -314,7 +347,7 @@ async fn dashboard(req: HttpRequest, mount: &'static str) -> HttpResponse {
     if let Some(deny) = auth::guard_ui(&ctx) {
         return into_response(deny);
     }
-    into_response(ui::dashboard(&ctx))
+    into_response(ui::dashboard(&ctx).await)
 }
 
 async fn login_form(req: HttpRequest, mount: &'static str) -> HttpResponse {
