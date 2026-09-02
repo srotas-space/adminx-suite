@@ -51,6 +51,7 @@ lazy_static! {
             ("form.html", include_str!("templates/form.html.tera")),
             ("view.html", include_str!("templates/view.html.tera")),
             ("history.html", include_str!("templates/history.html.tera")),
+            ("related.html", include_str!("templates/related.html.tera")),
             ("login.html", include_str!("templates/login.html.tera")),
             ("mfa_setup.html", include_str!("templates/mfa_setup.html.tera")),
             ("mfa_backup.html", include_str!("templates/mfa_backup.html.tera")),
@@ -98,9 +99,14 @@ pub fn base_context(ctx: &ReqCtx, title: &str) -> Context {
     c
 }
 
-/// Render the top-level dashboard.
-pub fn dashboard(ctx: &ReqCtx) -> ApiResponse {
-    let c = base_context(ctx, "Dashboard");
+/// Render the top-level dashboard: the figures resources contribute, then the
+/// menu grid.
+///
+/// Async because gathering stats hits the database — see [`crate::stats`]. A
+/// panel whose resources contribute nothing renders exactly as before.
+pub async fn dashboard(ctx: &ReqCtx) -> ApiResponse {
+    let mut c = base_context(ctx, "Dashboard");
+    c.insert("stats", &crate::stats::collect(ctx).await);
     render("dashboard.html", &c)
 }
 

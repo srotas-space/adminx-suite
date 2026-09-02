@@ -134,6 +134,62 @@ pub trait Storage: Send + Sync {
         soft: bool,
     ) -> Result<u64, StorageError>;
 
+    /// Sum a numeric column over the rows matching `filters`.
+    ///
+    /// Returns 0 when nothing matches or every value is null — for a dashboard
+    /// figure that is the right answer, and an `Option` would only push the
+    /// same decision onto every caller.
+    ///
+    /// Integer on purpose: money belongs in minor units (paise, cents), and a
+    /// float total silently loses them. The unit is whatever the column
+    /// stores — adminx neither scales nor formats it.
+    ///
+    /// Backends that don't support it inherit this error default.
+    async fn sum(
+        &self,
+        _table: &str,
+        _column: &str,
+        _filters: &[FilterClause],
+    ) -> Result<i64, StorageError> {
+        Err(StorageError::Backend(
+            "sum not supported by this storage backend".into(),
+        ))
+    }
+
+    /// Update every row matching `filters`. Returns the number affected.
+    ///
+    /// The single-row [`Storage::update`] addresses a row by its primary key,
+    /// which a join table does not have — its key is the pair of columns it
+    /// joins. This is how those rows are reached.
+    ///
+    /// An empty `filters` would rewrite the whole table, so it is refused.
+    async fn update_where(
+        &self,
+        _table: &str,
+        _filters: &[FilterClause],
+        _data: Map<String, Value>,
+    ) -> Result<u64, StorageError> {
+        Err(StorageError::Backend(
+            "update_where not supported by this storage backend".into(),
+        ))
+    }
+
+    /// Hard-delete every row matching `filters`. Returns the number affected.
+    ///
+    /// Always a hard delete: the rows this reaches are join rows, which carry
+    /// no history worth keeping — a membership either holds or it does not.
+    ///
+    /// An empty `filters` would empty the table, so it is refused.
+    async fn delete_where(
+        &self,
+        _table: &str,
+        _filters: &[FilterClause],
+    ) -> Result<u64, StorageError> {
+        Err(StorageError::Backend(
+            "delete_where not supported by this storage backend".into(),
+        ))
+    }
+
     /// Execute a raw, backend-specific statement — **SQL** for SeaORM (e.g. an
     /// `INSERT`/`CREATE TABLE`), or a **JSON command document** for Mongo (e.g.
     /// `{"insert":"products","documents":[{...}]}`). Intended for seeding and

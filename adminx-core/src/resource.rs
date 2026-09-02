@@ -90,6 +90,15 @@ pub trait Resource: Send + Sync {
     /// indexing. When non-empty *and* a search backend (`adminx-search`) is
     /// registered, create/update keep the index in sync, delete removes the
     /// record, and the list page grows a `?q=` search box.
+    /// Figures this resource contributes to the dashboard. Empty by default,
+    /// so a panel gains nothing until a resource opts in.
+    ///
+    /// Called on every dashboard render, so keep it to counts and aggregates —
+    /// `stats::count_where` exists for exactly this and never loads rows.
+    async fn stat_cards(&self) -> Vec<crate::stats::StatCard> {
+        Vec::new()
+    }
+
     fn search_fields(&self) -> Vec<&'static str> {
         Vec::new()
     }
@@ -303,6 +312,9 @@ pub trait Resource: Send + Sync {
         }
         c.insert("show_files", &show_files);
 
+        // Curated lists are edited on their own page, linked from here.
+        c.insert("related_lists", &self.related_lists());
+
         // The detail page renders a POST form per custom action.
         ui::render_with_csrf(ctx, c, "view.html")
     }
@@ -327,9 +339,19 @@ pub trait Resource: Send + Sync {
         }
         // Only fields the resource actually declared are attachable, so the
         // endpoint can't be used to write arbitrary keys.
-        if !self.file_fields().iter().any(|f| f.name == field) {
+        let Some(spec) = self.file_fields().into_iter().find(|f| f.name == field) else {
             return CoreError::NotFound.into();
+        };
+
+        // Size and format are checked against the bytes themselves, and the
+        // type we store is the sniffed one — never the client's claim, which
+        // would otherwise decide how the file is served back.
+        let mut file = file;
+        match spec.check(&file) {
+            Ok(actual) => file.content_type = actual.to_string(),
+            Err(e) => return e.into(),
         }
+
         match crate::attach::store(self.base_path(), id, field, file).await {
             Ok(_) => ApiResponse::redirect(format!(
                 "{}/{}/view/{}",
@@ -361,6 +383,18 @@ pub trait Resource: Send + Sync {
             Ok(b) => b,
             Err(e) => return CoreError::from(e).into(),
         };
+        // `inline` previews an image in the browser, but only for types that
+        // cannot execute there — this response comes from the panel's own
+        // origin, carrying an admin session. Anything else downloads.
+        //
+        // Uploads are format-checked now, so this mainly covers rows stored
+        // before that check existed.
+        let disposition = if crate::attach::is_inline_safe(&meta.content_type) {
+            "inline"
+        } else {
+            "attachment"
+        };
+
         ApiResponse::new(
             200,
             crate::response::ApiBody::Bytes {
@@ -368,12 +402,16 @@ pub trait Resource: Send + Sync {
                 data: bytes,
             },
         )
-        // `inline` so an image previews in-browser; the filename is used if the
-        // user chooses to save it.
         .with_header(
             "Content-Disposition",
-            format!("inline; filename=\"{}\"", sanitize_filename(&meta.filename)),
+            format!(
+                "{disposition}; filename=\"{}\"",
+                sanitize_filename(&meta.filename)
+            ),
         )
+        // Belt and braces: stop the browser second-guessing the type we sent
+        // and executing the bytes as something else.
+        .with_header("X-Content-Type-Options", "nosniff")
     }
 
     /// Remove one field's attachment. Gated on `Update`; redirects back to the
@@ -503,6 +541,104 @@ pub trait Resource: Send + Sync {
             }
         }
         CoreError::NotFound.into()
+    }
+
+    // ===== ORDERED RELATIONS =====
+
+    /// Curated, ordered has-many lists this resource owns. Empty by default.
+    /// See [`crate::related`].
+    fn related_lists(&self) -> Vec<crate::related::RelatedList> {
+        Vec::new()
+    }
+
+    /// The curation page for one declared list.
+    async fn related_page(&self, ctx: &ReqCtx, id: &str, name: &str) -> ApiResponse {
+        if !self.authorize(ctx, Action::Read) {
+            return crate::auth::login_redirect(ctx);
+        }
+        let Some(rel) = self.related_lists().into_iter().find(|r| r.name == name) else {
+            return CoreError::NotFound.into();
+        };
+
+        // 404 on an owner that isn't there, rather than rendering an empty
+        // curation page for a record that does not exist.
+        match storage().get(self.table_name(), self.primary_key(), id).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return CoreError::NotFound.into(),
+            Err(e) => return CoreError::from(e).into(),
+        }
+
+        let members = match crate::related::members(&rel, id).await {
+            Ok(m) => m,
+            Err(e) => return CoreError::from(e).into(),
+        };
+        let (candidates, truncated) = match crate::related::candidates(&rel, id).await {
+            Ok(c) => c,
+            Err(e) => return CoreError::from(e).into(),
+        };
+
+        let mut c = ui::base_context(ctx, &rel.label);
+        c.insert("resource_name", self.resource_name());
+        c.insert("base_path", self.base_path());
+        c.insert("item_id", &id);
+        c.insert("rel", &rel);
+        c.insert("members", &members);
+        c.insert("candidates", &candidates);
+        c.insert("candidates_truncated", &truncated);
+        // Curation is editing; without that right the page is read-only.
+        c.insert("can_edit", &self.authorize(ctx, Action::Update));
+        ui::render_with_csrf(ctx, c, "related.html")
+    }
+
+    /// Apply one curation change and return to the page.
+    ///
+    /// `op` is `add`, `remove`, `up` or `down`; `member_id` names the row it
+    /// acts on. Both arrive in the form body, so every control on the page is
+    /// one POST to one URL.
+    async fn related_action(
+        &self,
+        ctx: &ReqCtx,
+        id: &str,
+        name: &str,
+        op: Option<String>,
+        member_id: Option<String>,
+        csrf: Option<String>,
+    ) -> ApiResponse {
+        // Curating a list changes what the record *is*, so it takes the same
+        // right as editing the record itself.
+        if !self.authorize(ctx, Action::Update) {
+            return CoreError::Unauthorized.into();
+        }
+        if let Some(reject) = csrf_guard(ctx, csrf) {
+            return reject;
+        }
+        let Some(rel) = self.related_lists().into_iter().find(|r| r.name == name) else {
+            return CoreError::NotFound.into();
+        };
+        let Some(member_id) = member_id.filter(|m| !m.is_empty()) else {
+            return CoreError::BadRequest("no member selected".into()).into();
+        };
+
+        let outcome = match op.as_deref().unwrap_or_default() {
+            "add" => crate::related::add(&rel, id, &member_id).await,
+            "remove" => crate::related::remove(&rel, id, &member_id).await,
+            "up" => crate::related::shift(&rel, id, &member_id, true).await,
+            "down" => crate::related::shift(&rel, id, &member_id, false).await,
+            other => {
+                return CoreError::BadRequest(format!("unknown list operation `{other}`")).into()
+            }
+        };
+        if let Err(e) = outcome {
+            return CoreError::from(e).into();
+        }
+
+        ApiResponse::redirect(format!(
+            "{}/{}/{}/related/{}",
+            ctx.mount,
+            self.base_path(),
+            id,
+            rel.name
+        ))
     }
 
     // ===== EXPORT =====

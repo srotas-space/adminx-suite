@@ -97,7 +97,7 @@ async fn ui_pipeline_renders_and_redirects() {
     assert!(body(&view).contains("ada@analytical.io"));
 
     // Dashboard lists the resource.
-    let dash = adminx_core::ui::dashboard(&ctx);
+    let dash = adminx_core::ui::dashboard(&ctx).await;
     assert!(body(&dash).contains("Users"));
 
     // Create form redirects (303) to the list.

@@ -26,8 +26,50 @@ pub struct FileField {
     pub label: String,
     /// Restrict what the file picker offers (the `accept` attribute), e.g.
     /// `"image/*"`. Empty means anything.
+    ///
+    /// A browser hint only — [`FileField::allowed`] is what is enforced.
     pub accept: String,
+    /// Media types this field will actually store, checked against the file's
+    /// own magic bytes rather than anything the client claimed.
+    ///
+    /// Defaults to [`DEFAULT_ALLOWED`].
+    pub allowed: Vec<String>,
+    /// Largest file this field accepts, in bytes. Defaults to
+    /// [`DEFAULT_MAX_BYTES`].
+    pub max_bytes: u64,
 }
+
+/// What a field accepts unless it says otherwise: the raster image formats an
+/// admin panel actually needs, plus PDF for documents.
+///
+/// **SVG is deliberately absent.** An SVG is a document that can carry script,
+/// so serving one back from the panel's own origin is stored XSS. A field that
+/// genuinely needs it must ask for it by name, and it is served as a download
+/// rather than inline.
+pub const DEFAULT_ALLOWED: &[&str] = &[
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "application/pdf",
+];
+
+/// 10 MB. Whole uploads are held in memory, so this is a memory bound as much
+/// as a policy one.
+pub const DEFAULT_MAX_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Media types safe to render in the browser rather than hand over as a
+/// download. Anything else is served `attachment`, whatever it claims to be.
+///
+/// The panel's origin holds an authenticated admin session; a type that can
+/// execute in it does not belong on this list.
+const INLINE_SAFE: &[&str] = &[
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "application/pdf",
+];
 
 impl FileField {
     pub fn new(name: impl Into<String>, label: impl Into<String>) -> Self {
@@ -35,19 +77,141 @@ impl FileField {
             name: name.into(),
             label: label.into(),
             accept: String::new(),
+            allowed: DEFAULT_ALLOWED.iter().map(|s| s.to_string()).collect(),
+            max_bytes: DEFAULT_MAX_BYTES,
         }
     }
 
-    /// Only offer images in the picker. Advisory — the browser hint, not a
-    /// server-side content check.
+    /// Images only — enforced, not merely hinted.
     pub fn images(mut self) -> Self {
         self.accept = "image/*".into();
+        self.allowed = DEFAULT_ALLOWED
+            .iter()
+            .filter(|t| t.starts_with("image/"))
+            .map(|t| t.to_string())
+            .collect();
         self
     }
 
     pub fn accept(mut self, accept: impl Into<String>) -> Self {
         self.accept = accept.into();
         self
+    }
+
+    /// Replace the media types this field will store. Each must be one
+    /// [`sniff`] can recognise, or nothing will ever be accepted.
+    ///
+    /// Also sets the picker hint, so the browser and the server agree.
+    pub fn allow(mut self, types: &[&str]) -> Self {
+        self.allowed = types.iter().map(|t| t.to_string()).collect();
+        self.accept = types.join(",");
+        self
+    }
+
+    /// Cap the upload size for this field.
+    pub fn max_bytes(mut self, max: u64) -> Self {
+        self.max_bytes = max;
+        self
+    }
+
+    /// Check an upload against this field, returning the media type to store.
+    ///
+    /// The returned type comes from the file's own bytes: `content_type` on a
+    /// multipart part is chosen by whoever is uploading, so it is a claim, not
+    /// evidence, and storing it lets the uploader pick how the file is served
+    /// back later.
+    pub fn check(&self, file: &UploadedFile) -> Result<&'static str, CoreError> {
+        if file.bytes.is_empty() {
+            return Err(CoreError::BadRequest("the uploaded file is empty".into()));
+        }
+        if file.bytes.len() as u64 > self.max_bytes {
+            return Err(CoreError::BadRequest(format!(
+                "file is {}, which is over the {} limit for this field",
+                human_size(file.bytes.len() as u64),
+                human_size(self.max_bytes),
+            )));
+        }
+
+        let Some(actual) = sniff(&file.bytes) else {
+            return Err(CoreError::BadRequest(format!(
+                "could not recognise this file's format; this field accepts {}",
+                self.allowed.join(", ")
+            )));
+        };
+        if !self.allowed.iter().any(|a| a == actual) {
+            // Names what it *is*, not what it claimed — that is the useful half
+            // when someone renames a .zip to .png and wonders why.
+            return Err(CoreError::BadRequest(format!(
+                "this is a {actual} file; this field accepts {}",
+                self.allowed.join(", ")
+            )));
+        }
+        Ok(actual)
+    }
+}
+
+/// Identify a file from its leading bytes, returning a canonical media type.
+///
+/// Deliberately a short list: every format here is one the panel is prepared
+/// to store and serve. An unrecognised file is refused rather than guessed at.
+pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    let starts = |sig: &[u8]| bytes.len() >= sig.len() && &bytes[..sig.len()] == sig;
+
+    if starts(b"\x89PNG\r\n\x1a\n") {
+        return Some("image/png");
+    }
+    // JPEG has several fourth bytes (JFIF, Exif, raw); the first three are the
+    // stable part of the SOI + marker prefix.
+    if starts(b"\xff\xd8\xff") {
+        return Some("image/jpeg");
+    }
+    if starts(b"GIF87a") || starts(b"GIF89a") {
+        return Some("image/gif");
+    }
+    // WebP is a RIFF container: the format tag sits at offset 8, after the
+    // 4-byte length that follows "RIFF".
+    if starts(b"RIFF") && bytes.len() >= 12 && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if starts(b"%PDF-") {
+        return Some("application/pdf");
+    }
+    // SVG is text, so it has no magic number — accept only the two openings a
+    // real SVG document starts with, after any leading whitespace or BOM.
+    let head = bytes.get(..512).unwrap_or(bytes);
+    let head = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    let trimmed = head
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map(|i| &head[i..])
+        .unwrap_or(head);
+    if trimmed.starts_with(b"<svg") || trimmed.starts_with(b"<?xml") {
+        return Some("image/svg+xml");
+    }
+    None
+}
+
+/// Whether a stored file may be rendered in the browser or must be handed over
+/// as a download. See [`INLINE_SAFE`].
+pub fn is_inline_safe(content_type: &str) -> bool {
+    // Ignore any `; charset=` parameter — the type is what decides.
+    let base = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    INLINE_SAFE.contains(&base.as_str())
+}
+
+/// Byte counts for an error message a person has to act on.
+fn human_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} bytes")
     }
 }
 
@@ -187,5 +351,92 @@ pub async fn purge(owner_type: &str, owner_id: &str) {
         if let Err(e) = backend.delete_all(owner_type, owner_id).await {
             tracing::error!("adminx: failed to purge attachments for {owner_type}/{owner_id}: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn upload(bytes: Vec<u8>, claimed: &str) -> UploadedFile {
+        UploadedFile {
+            filename: "upload".into(),
+            content_type: claimed.into(),
+            bytes,
+        }
+    }
+
+    fn png() -> Vec<u8> {
+        let mut v = b"\x89PNG\r\n\x1a\n".to_vec();
+        v.extend_from_slice(&[0; 32]);
+        v
+    }
+
+    #[test]
+    fn recognises_the_formats_it_stores() {
+        assert_eq!(sniff(&png()), Some("image/png"));
+        assert_eq!(sniff(b"\xff\xd8\xff\xe0 jfif"), Some("image/jpeg"));
+        assert_eq!(sniff(b"GIF89a......"), Some("image/gif"));
+        assert_eq!(sniff(b"RIFF\x00\x00\x00\x00WEBPVP8 "), Some("image/webp"));
+        assert_eq!(sniff(b"%PDF-1.7\n"), Some("application/pdf"));
+        assert_eq!(sniff(b"  <svg xmlns=\"...\">"), Some("image/svg+xml"));
+    }
+
+    #[test]
+    fn refuses_what_it_cannot_identify() {
+        assert_eq!(sniff(b""), None);
+        assert_eq!(sniff(b"MZ\x90\x00"), None); // a Windows executable
+        assert_eq!(sniff(b"RIFF\x00\x00\x00\x00WAVE"), None); // RIFF, but audio
+    }
+
+    #[test]
+    fn a_claimed_type_never_overrides_the_bytes() {
+        let field = FileField::new("logo", "Logo").images();
+        // An HTML page announced as a PNG: the whole point of the check.
+        let err = field
+            .check(&upload(
+                b"<html><script>steal()</script>".to_vec(),
+                "image/png",
+            ))
+            .unwrap_err();
+        assert!(format!("{err:?}").contains("recognise"), "{err:?}");
+
+        // And a real PNG passes whatever it was announced as.
+        assert_eq!(
+            field
+                .check(&upload(png(), "application/octet-stream"))
+                .unwrap(),
+            "image/png"
+        );
+    }
+
+    #[test]
+    fn svg_is_not_accepted_by_default() {
+        let field = FileField::new("logo", "Logo");
+        assert!(field
+            .check(&upload(b"<svg onload=\"x()\"/>".to_vec(), "image/svg+xml"))
+            .is_err());
+
+        // Opt in and it stores — but never renders in the panel's origin.
+        let opted_in = FileField::new("logo", "Logo").allow(&["image/svg+xml"]);
+        assert_eq!(
+            opted_in
+                .check(&upload(b"<svg/>".to_vec(), "image/svg+xml"))
+                .unwrap(),
+            "image/svg+xml"
+        );
+        assert!(!is_inline_safe("image/svg+xml"));
+        assert!(is_inline_safe("image/png"));
+        assert!(is_inline_safe("IMAGE/PNG; charset=binary"));
+    }
+
+    #[test]
+    fn enforces_the_size_cap() {
+        let field = FileField::new("logo", "Logo").max_bytes(16);
+        let mut big = png();
+        big.resize(64, 0);
+        let err = field.check(&upload(big, "image/png")).unwrap_err();
+        assert!(format!("{err:?}").contains("over the"), "{err:?}");
+        assert!(field.check(&upload(Vec::new(), "image/png")).is_err());
     }
 }

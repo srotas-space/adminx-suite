@@ -1,0 +1,79 @@
+{% extends "layout.html" %}
+{% block content %}
+  {% set action = mount ~ "/" ~ base_path ~ "/" ~ item_id ~ "/related/" ~ rel.name %}
+
+  <div class="flex items-center justify-between mb-1">
+    <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ rel.label }}</h1>
+    <a href="{{ mount | safe }}/{{ base_path }}/view/{{ item_id }}"
+       class="text-sm text-indigo-600 dark:text-indigo-400 hover:underline">&larr; Back to record</a>
+  </div>
+  <p class="text-sm text-gray-500 dark:text-gray-400 mb-6">
+    The order below is the order shoppers see. {{ members | length }} item{{ members | length | pluralize }}.
+  </p>
+
+  {% if can_edit %}
+    <form method="post" action="{{ action | safe }}" class="flex flex-wrap gap-2 items-center mb-6">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="op" value="add">
+      <select name="member_id" required
+              class="flex-1 min-w-64 px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-white">
+        <option value="">Add to this list&hellip;</option>
+        {% for c in candidates %}
+          <option value="{{ c.id }}">{{ c.label }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit"
+              class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium">Add</button>
+      {% if candidates_truncated %}
+        <p class="w-full text-xs text-amber-700 dark:text-amber-400">
+          Showing the first 500 by name — add the rest from the record's own page if what you want is not here.
+        </p>
+      {% endif %}
+    </form>
+  {% endif %}
+
+  <div class="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700">
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 dark:bg-gray-800/60">
+        <tr class="text-left text-gray-500 dark:text-gray-400">
+          <th class="px-4 py-2 font-medium w-16">#</th>
+          <th class="px-4 py-2 font-medium">Item</th>
+          {% if can_edit %}<th class="px-4 py-2 font-medium text-right">Order</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+        {% for m in members %}
+          <tr class="bg-white dark:bg-gray-900">
+            <td class="px-4 py-2 tabular-nums text-gray-500 dark:text-gray-400">{{ m.index + 1 }}</td>
+            <td class="px-4 py-2 text-gray-900 dark:text-white">{{ m.label }}</td>
+            {% if can_edit %}
+              <td class="px-4 py-2">
+                {# One POST form per row; each button submits its own `op`.
+                   A write, never a link — a crawler must not be able to
+                   reorder the shop by following one. #}
+                <form method="post" action="{{ action | safe }}" class="flex gap-1 justify-end">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  <input type="hidden" name="member_id" value="{{ m.id }}">
+                  <button type="submit" name="op" value="up" title="Move up"
+                          {% if m.is_first %}disabled{% endif %}
+                          class="px-2 py-1 rounded border text-xs border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-30 disabled:hover:bg-transparent">&uarr;</button>
+                  <button type="submit" name="op" value="down" title="Move down"
+                          {% if m.is_last %}disabled{% endif %}
+                          class="px-2 py-1 rounded border text-xs border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-30 disabled:hover:bg-transparent">&darr;</button>
+                  <button type="submit" name="op" value="remove" title="Remove from list"
+                          class="px-2 py-1 rounded border text-xs border-red-300 dark:border-red-800 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40">Remove</button>
+                </form>
+              </td>
+            {% endif %}
+          </tr>
+        {% else %}
+          <tr>
+            <td colspan="3" class="px-4 py-8 text-center text-gray-500 dark:text-gray-400">
+              Nothing in this list yet.
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endblock content %}

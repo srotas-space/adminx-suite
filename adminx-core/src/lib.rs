@@ -24,7 +24,9 @@ pub mod ratelimit;
 pub mod registry;
 pub mod request;
 pub mod resource;
+pub mod related;
 pub mod search;
+pub mod stats;
 pub mod response;
 pub mod storage;
 pub mod ui;
@@ -61,7 +63,9 @@ pub mod prelude {
     pub use crate::registry::{all_resources, register_resource};
     pub use crate::request::{Claims, ReqCtx};
     pub use crate::resource::Resource;
+    pub use crate::related::RelatedList;
     pub use crate::search::{set_indexer, Indexer};
+    pub use crate::stats::{StatCard, StatTone};
     pub use crate::response::{ApiBody, ApiResponse};
     pub use crate::storage::{seed, set_storage, storage, QueryOptions, Storage};
 }

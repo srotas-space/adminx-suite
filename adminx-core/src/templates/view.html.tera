@@ -4,6 +4,9 @@
     <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ resource_name }} <span class="text-gray-400 dark:text-gray-500 font-normal">· {{ item_id | safe }}</span></h1>
     <div class="flex items-center gap-2">
       <a href="{{ mount | safe }}/{{ base_path | safe }}/edit/{{ item_id | safe }}" class="inline-flex items-center px-4 py-2 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-indigo-600 to-fuchsia-600 shadow hover:opacity-95 transition">Edit</a>
+      {% for rel in related_lists %}
+        <a href="{{ mount | safe }}/{{ base_path | safe }}/{{ item_id | safe }}/related/{{ rel.name }}" class="inline-flex items-center px-4 py-2 rounded-lg text-sm font-medium border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition">{{ rel.label }}</a>
+      {% endfor %}
       {% if audit_enabled %}
         <a href="{{ mount | safe }}/{{ base_path | safe }}/history/{{ item_id | safe }}" class="inline-flex items-center px-4 py-2 rounded-lg text-sm font-medium border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition">History</a>
       {% endif %}
