@@ -3701,6 +3701,7 @@ dependencies = [
  "inherent",
  "ordered-float",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -3713,11 +3714,14 @@ dependencies = [
  "sea-query",
  "serde_json",
  "sqlx",
+ "uuid",
 ]
 
 [[package]]
 name = "searchez"
 version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5f38c53e6969922f201ffacb7c6d6f3bcebc7df4453d2adddcab09f4a6ddfa3"
 dependencies = [
  "async-trait",
  "meilisearch-sdk",
@@ -4124,6 +4128,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
+ "uuid",
  "webpki-roots 0.26.11",
 ]
 
@@ -4205,6 +4210,7 @@ dependencies = [
  "stringprep",
  "thiserror 2.0.18",
  "tracing",
+ "uuid",
  "whoami",
 ]
 
@@ -4243,6 +4249,7 @@ dependencies = [
  "stringprep",
  "thiserror 2.0.18",
  "tracing",
+ "uuid",
  "whoami",
 ]
 
@@ -4269,6 +4276,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]

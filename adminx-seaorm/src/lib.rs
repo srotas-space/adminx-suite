@@ -7,7 +7,7 @@
 mod query;
 
 use adminx_core::storage::{
-    set_storage, CreateOutcome, ListPage, QueryOptions, Storage, StorageError,
+    set_storage, CreateOutcome, FilterClause, ListPage, QueryOptions, Storage, StorageError,
 };
 use async_trait::async_trait;
 use sea_orm::sea_query::{Alias, Expr, Query};
@@ -16,20 +16,78 @@ use sea_orm::{
     FromQueryResult, JsonValue, StatementBuilder,
 };
 use serde_json::{Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 use query::{
-    build_count_select, build_find_select, build_get_select, build_list_select, id_to_sea_value,
-    json_to_sea_value, value_expr,
+    build_count_select, build_find_select, build_get_select, build_list_select,
+    build_sum_select, filter_condition, id_to_sea_value, json_to_sea_value_typed, value_expr,
 };
 
 /// SeaORM-backed storage. Clone-cheap (the pool is `Arc` internally).
 pub struct SeaOrmStorage {
     conn: DatabaseConnection,
+    /// Which columns are Postgres `uuid`, per table — see
+    /// [`SeaOrmStorage::uuid_columns`].
+    uuid_columns: Mutex<HashMap<String, Arc<HashSet<String>>>>,
 }
 
 impl SeaOrmStorage {
     pub fn new(conn: DatabaseConnection) -> Self {
-        Self { conn }
+        Self {
+            conn,
+            uuid_columns: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The `uuid`-typed columns of a table, asked of the catalogue once and
+    /// then remembered.
+    ///
+    /// adminx moves rows as JSON with no entity struct to take types from, so
+    /// a uuid arrives indistinguishable from any other string — and Postgres
+    /// refuses a text parameter for a `uuid` column. This is how a write knows
+    /// the difference.
+    ///
+    /// Postgres only: SQLite and MySQL have no uuid type, so their uuids are
+    /// text already and the set stays empty.
+    ///
+    /// Cached for the life of the process. A migration that adds a uuid column
+    /// to a table already written to in this process is not picked up until
+    /// restart — which is how migrations are deployed anyway.
+    async fn uuid_columns(&self, table: &str) -> Arc<HashSet<String>> {
+        if self.backend() != DbBackend::Postgres {
+            return Arc::new(HashSet::new());
+        }
+        if let Ok(cache) = self.uuid_columns.lock() {
+            if let Some(hit) = cache.get(table) {
+                return hit.clone();
+            }
+        }
+
+        let stmt = sea_orm::Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT column_name FROM information_schema.columns \
+             WHERE table_schema = current_schema() AND table_name = $1 AND data_type = 'uuid'",
+            [table.into()],
+        );
+        // A failed lookup yields an empty set: writes then behave exactly as
+        // they did before this cache existed, rather than failing outright.
+        let found: HashSet<String> = match self.conn.query_all(stmt).await {
+            Ok(rows) => rows
+                .iter()
+                .filter_map(|r| r.try_get::<String>("", "column_name").ok())
+                .collect(),
+            Err(e) => {
+                tracing::warn!("adminx: could not read column types for `{table}`: {e}");
+                HashSet::new()
+            }
+        };
+
+        let found = Arc::new(found);
+        if let Ok(mut cache) = self.uuid_columns.lock() {
+            cache.insert(table.to_string(), found.clone());
+        }
+        found
     }
 
     fn backend(&self) -> DbBackend {
@@ -124,6 +182,27 @@ impl Storage for SeaOrmStorage {
         Ok(ListPage { rows, total })
     }
 
+    async fn sum(
+        &self,
+        table: &str,
+        column: &str,
+        filters: &[FilterClause],
+    ) -> Result<i64, StorageError> {
+        let backend = self.backend();
+        // Each dialect spells its 64-bit integer differently in a CAST.
+        let cast_int = match backend {
+            DbBackend::MySql => "SIGNED",
+            DbBackend::Sqlite => "INTEGER",
+            _ => "BIGINT",
+        };
+        let stmt =
+            StatementBuilder::build(&build_sum_select(table, column, cast_int, filters), &backend);
+        match self.conn.query_one(stmt).await.map_err(map_err)? {
+            Some(qr) => qr.try_get::<i64>("", "sum").map_err(map_err),
+            None => Ok(0),
+        }
+    }
+
     async fn get(&self, table: &str, pk: &str, id: &str) -> Result<Option<Value>, StorageError> {
         let backend = self.backend();
         let stmt = StatementBuilder::build(&build_get_select(table, pk, id), &backend);
@@ -152,10 +231,13 @@ impl Storage for SeaOrmStorage {
         table: &str,
         data: Map<String, Value>,
     ) -> Result<CreateOutcome, StorageError> {
+        let uuid_cols = self.uuid_columns(table).await;
         let mut insert = Query::insert();
         insert.into_table(Alias::new(table));
         insert.columns(data.keys().map(Alias::new));
-        let values = data.values().map(|v| value_expr(json_to_sea_value(v)));
+        let values = data
+            .iter()
+            .map(|(col, v)| value_expr(json_to_sea_value_typed(col, v, &uuid_cols)));
         insert
             .values(values)
             .map_err(|e| StorageError::Backend(e.to_string()))?;
@@ -176,10 +258,11 @@ impl Storage for SeaOrmStorage {
         id: &str,
         data: Map<String, Value>,
     ) -> Result<u64, StorageError> {
+        let uuid_cols = self.uuid_columns(table).await;
         let mut update = Query::update();
         update.table(Alias::new(table));
         for (col, val) in &data {
-            update.value(Alias::new(col), json_to_sea_value(val));
+            update.value(Alias::new(col), json_to_sea_value_typed(col, val, &uuid_cols));
         }
         update.and_where(Expr::col(Alias::new(pk)).eq(id_to_sea_value(id)));
 
@@ -187,6 +270,62 @@ impl Storage for SeaOrmStorage {
         let stmt = StatementBuilder::build(&update, &backend);
         let res = self.conn.execute(stmt).await.map_err(map_err)?;
         Ok(res.rows_affected())
+    }
+
+    async fn update_where(
+        &self,
+        table: &str,
+        filters: &[FilterClause],
+        data: Map<String, Value>,
+    ) -> Result<u64, StorageError> {
+        let Some(cond) = filter_condition(filters) else {
+            return Err(StorageError::Backend(
+                "update_where refuses an empty filter: it would rewrite every row".into(),
+            ));
+        };
+        if data.is_empty() {
+            return Ok(0);
+        }
+
+        let uuid_cols = self.uuid_columns(table).await;
+        let mut update = Query::update();
+        update.table(Alias::new(table));
+        for (col, val) in &data {
+            update.value(Alias::new(col), json_to_sea_value_typed(col, val, &uuid_cols));
+        }
+        update.and_where(cond);
+
+        let backend = self.backend();
+        let stmt = StatementBuilder::build(&update, &backend);
+        Ok(self
+            .conn
+            .execute(stmt)
+            .await
+            .map_err(map_err)?
+            .rows_affected())
+    }
+
+    async fn delete_where(
+        &self,
+        table: &str,
+        filters: &[FilterClause],
+    ) -> Result<u64, StorageError> {
+        let Some(cond) = filter_condition(filters) else {
+            return Err(StorageError::Backend(
+                "delete_where refuses an empty filter: it would empty the table".into(),
+            ));
+        };
+        let mut delete = Query::delete();
+        delete.from_table(Alias::new(table)).and_where(cond);
+
+        let backend = self.backend();
+        let stmt = StatementBuilder::build(&delete, &backend);
+        Ok(self
+            .conn
+            .execute(stmt)
+            .await
+            .map_err(map_err)?
+            .rows_affected())
     }
 
     async fn delete(

@@ -26,6 +26,11 @@ sea-orm = { version = "1.1", default-features = false, features = [
     "runtime-tokio-rustls",
     "with-json",
     "with-chrono",
+    # Without this, SeaORM's JsonValue mapping silently DROPS Postgres `uuid`
+    # columns from every row — the column simply never appears in the JSON. A
+    # resource whose primary key is a uuid then renders `row[pk]` against a
+    # missing key and the list template fails with a 500.
+    "with-uuid",
     "macros",
 ] }
 
