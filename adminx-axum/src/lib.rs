@@ -275,6 +275,33 @@ fn resource_router(resource: Box<dyn Resource>, mount: &'static str) -> Router {
         }
     });
 
+    let related_view = get({
+        let r = r.clone();
+        move |headers: HeaderMap, Path((id, name)): Path<(String, String)>| {
+            let r = r.clone();
+            async move {
+                into_response(r.related_page(&make_ctx(&headers, "", mount), &id, &name).await)
+            }
+        }
+    });
+    let related_op = post({
+        let r = r.clone();
+        move |headers: HeaderMap,
+              Path((id, name)): Path<(String, String)>,
+              Form(mut form): Form<HashMap<String, String>>| {
+            let r = r.clone();
+            let csrf = form.remove(csrf::FIELD_NAME);
+            let op = form.remove("op");
+            let member_id = form.remove("member_id");
+            async move {
+                into_response(
+                    r.related_action(&make_ctx(&headers, "", mount), &id, &name, op, member_id, csrf)
+                        .await,
+                )
+            }
+        }
+    });
+
     let ui_routes = Router::new()
         .route("/list", list)
         .route("/new", new)
@@ -287,7 +314,9 @@ fn resource_router(resource: Box<dyn Resource>, mount: &'static str) -> Router {
         .route("/{id}/action/{name}", action)
         .route("/{id}/attach/{field}", attach)
         .route("/{id}/blob/{field}", serve)
-        .route("/{id}/detach/{field}", detach);
+        .route("/{id}/detach/{field}", detach)
+        // One path, two methods: the page and every control on it.
+        .route("/{id}/related/{name}", related_view.merge(related_op));
 
     api.merge(ui_routes)
 }
@@ -297,7 +326,7 @@ async fn dashboard(headers: HeaderMap, mount: &'static str) -> Response {
     if let Some(deny) = auth::guard_ui(&ctx) {
         return into_response(deny);
     }
-    into_response(ui::dashboard(&ctx))
+    into_response(ui::dashboard(&ctx).await)
 }
 
 async fn login_form(headers: HeaderMap, mount: &'static str) -> Response {
