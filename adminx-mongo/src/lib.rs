@@ -164,6 +164,82 @@ impl Storage for MongoStorage {
         Ok(res.modified_count)
     }
 
+    async fn sum(
+        &self,
+        table: &str,
+        column: &str,
+        filters: &[FilterClause],
+    ) -> Result<i64, StorageError> {
+        let pipeline = vec![
+            doc! { "$match": build_filter_doc(filters) },
+            // `_id: null` groups the whole match into one bucket — Mongo's
+            // idiom for an ungrouped aggregate.
+            doc! { "$group": { "_id": Bson::Null, "sum": { "$sum": format!("${column}") } } },
+        ];
+        let mut cursor = self
+            .collection(table)
+            .aggregate(pipeline, None)
+            .await
+            .map_err(map_err)?;
+
+        // No documents matched, so `$group` emitted no bucket at all. 0, the
+        // same answer SQL gives through its COALESCE.
+        let Some(doc) = cursor.try_next().await.map_err(map_err)? else {
+            return Ok(0);
+        };
+        Ok(match doc.get("sum") {
+            Some(Bson::Int64(v)) => *v,
+            Some(Bson::Int32(v)) => i64::from(*v),
+            // `$sum` promotes to double once any value in the field is one.
+            Some(Bson::Double(v)) => *v as i64,
+            _ => 0,
+        })
+    }
+
+    async fn update_where(
+        &self,
+        table: &str,
+        filters: &[FilterClause],
+        data: Map<String, Value>,
+    ) -> Result<u64, StorageError> {
+        if filters.is_empty() {
+            return Err(StorageError::Backend(
+                "update_where refuses an empty filter: it would rewrite every document".into(),
+            ));
+        }
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let res = self
+            .collection(table)
+            .update_many(
+                build_filter_doc(filters),
+                doc! { "$set": json_map_to_doc(data) },
+                None,
+            )
+            .await
+            .map_err(map_err)?;
+        Ok(res.modified_count)
+    }
+
+    async fn delete_where(
+        &self,
+        table: &str,
+        filters: &[FilterClause],
+    ) -> Result<u64, StorageError> {
+        if filters.is_empty() {
+            return Err(StorageError::Backend(
+                "delete_where refuses an empty filter: it would empty the collection".into(),
+            ));
+        }
+        let res = self
+            .collection(table)
+            .delete_many(build_filter_doc(filters), None)
+            .await
+            .map_err(map_err)?;
+        Ok(res.deleted_count)
+    }
+
     async fn delete(
         &self,
         table: &str,
