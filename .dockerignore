@@ -1,0 +1,6 @@
+target/
+**/target/
+.git/
+*.db
+adminx_uploads/
+adminx_demo.db

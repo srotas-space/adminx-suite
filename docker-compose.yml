@@ -1,0 +1,50 @@
+# adminx-demo, over MongoDB, via Docker Compose.
+#
+#   docker compose up --build
+#   open http://localhost:8080/adminx
+#
+# Mongo is schemaless, so this combo needs no DDL/migrations — the demo's
+# built-in table-creation SQL is SQLite-flavoured and is skipped entirely on
+# the mongo feature. See adminx-demo/README.md for the SeaORM/Postgres combo,
+# which would need a Postgres-dialect migration first.
+
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - adminx-mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ping:1}).ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  adminx:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      MONGODB_URI: "mongodb://mongo:27017"
+      MONGODB_DB: "adminx_demo"
+      # Set a real secret in production — this default is for local use only.
+      JWT_SECRET: "${JWT_SECRET:-dev-insecure-jwt-secret-change-me-please-000}"
+      ADMINX_EMAIL: "${ADMINX_EMAIL:-admin@demo.io}"
+      ADMINX_PASSWORD: "${ADMINX_PASSWORD:-adminpassword}"
+      # Behind plain HTTP (this compose file) the cookie must not be Secure-only,
+      # or the browser drops it. Set to "1" once you put TLS in front of this.
+      ADMINX_SECURE_COOKIE: "${ADMINX_SECURE_COOKIE:-0}"
+      ADMINX_UPLOAD_DIR: "/app/adminx_uploads"
+    volumes:
+      - adminx-uploads:/app/adminx_uploads
+
+volumes:
+  adminx-mongo-data:
+  adminx-uploads:

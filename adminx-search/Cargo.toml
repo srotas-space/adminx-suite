@@ -20,7 +20,7 @@ serde_json.workspace = true
 tracing.workspace = true
 # The standalone search-model layer. adminx-search is only the glue between it
 # and adminx's Indexer seam — searchez itself knows nothing about adminx.
-searchez = { path = "../../searchez", version = "1" }
+searchez = "1"
 
 # Optional: forward searchez's Meilisearch backend so `adminx-search`'s own
 # `meilisearch` feature turns it on end to end.
